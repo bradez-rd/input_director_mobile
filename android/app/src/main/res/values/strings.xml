@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Input Director Remote</string>
+    <string name="accessibility_service_name">Input Director - Control de Entrada Virtual</string>
+    <string name="accessibility_service_description">Permite que el mouse y teclado virtual de Input Director interactúen con aplicaciones externas en Android mediante clics, desplazamientos y envío de texto.</string>
+</resources>

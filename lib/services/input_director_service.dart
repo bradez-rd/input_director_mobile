@@ -1,0 +1,163 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+
+import '../models/connection_mode.dart';
+import '../models/director_macro.dart';
+import '../models/director_profile.dart';
+import '../models/director_state.dart';
+import '../models/native_log_entry.dart';
+import 'native_udp_client.dart';
+
+/// The application provides native UDP communication with Input Director on port 31234
+/// along with system profiles, macros, monitor layout, and virtual screen controls.
+class InputDirectorService extends ChangeNotifier {
+  final NativeUdpClient _native = NativeUdpClient();
+
+  LinkState _linkState = LinkState.disconnected;
+  DirectorState _state = DirectorState.initial();
+  double _mouseSensitivity = 1.6;
+  final List<NativeLogEntry> _logs = [];
+  final List<DirectorProfile> _profiles = [DirectorProfile.sample()];
+  StreamSubscription? _nativeStateSub;
+  StreamSubscription? _nativeLinkSub;
+
+  LinkState get linkState => _linkState;
+  DirectorState get state => _state;
+  bool get isConnected => _state.isConnected;
+  double get mouseSensitivity => _mouseSensitivity;
+  List<NativeLogEntry> get logs => List.unmodifiable(_logs);
+  List<DirectorProfile> get profiles => List.unmodifiable(_profiles);
+
+  InputDirectorService() {
+    _nativeStateSub = _native.stateStream.listen((state) {
+      _state = state;
+      notifyListeners();
+    });
+    _nativeLinkSub = _native.linkStream.listen((linkState) {
+      _linkState = linkState;
+      notifyListeners();
+    });
+    _native.logStream.listen((entry) {
+      _logs.insert(0, entry);
+      if (_logs.length > 200) _logs.removeLast();
+      notifyListeners();
+    });
+  }
+
+  void setSensitivity(double value) {
+    _mouseSensitivity = value;
+    notifyListeners();
+  }
+
+  Future<void> connectNative(
+    String host, {
+    int port = NativeUdpClient.defaultPort,
+    String clientName = 'TABLET-ID',
+  }) {
+    if (kIsWeb) {
+      _linkState = LinkState.error;
+      _state = _state.copyWith(
+        isConnected: false,
+        statusMessage:
+            'UDP nativo no está disponible en navegadores. Usa la app Android.',
+      );
+      notifyListeners();
+      return Future.value();
+    }
+    return _native.connect(host, port: port, clientName: clientName);
+  }
+
+  Future<void> disconnect() async {
+    await _native.disconnect();
+    _linkState = LinkState.disconnected;
+    _state = _state.copyWith(
+      isConnected: false,
+      latencyMs: 0,
+      statusMessage: 'Desconectado',
+    );
+    notifyListeners();
+  }
+
+  void queueMouseMove(Offset delta) =>
+      _native.queueMouseMove(delta, sensitivity: _mouseSensitivity);
+
+  void mouseClick(String button, {int count = 1}) =>
+      _native.click(button, count: count);
+
+  void mouseScroll(int delta) => _native.scroll(delta);
+
+  void keyTap(int vkCode) => _native.keyTap(vkCode);
+
+  void key(int vkCode, bool down) => _native.key(vkCode, down: down);
+
+  void sendShortcut(List<int> modifiers, int vkCode) {
+    for (final modifier in modifiers) {
+      _native.key(modifier, down: true);
+    }
+    _native.keyTap(vkCode);
+    for (final modifier in modifiers.reversed) {
+      _native.key(modifier, down: false);
+    }
+  }
+
+  void sendText(String text) => _native.sendText(text);
+
+  Future<List<String>> inspectLocalNetwork() => _native.inspectLocalNetwork();
+
+  void clearLogs() {
+    _logs.clear();
+    notifyListeners();
+  }
+
+  /// Native Input Director has no IDCmd/SendKeys command channel.  A macro is
+  /// therefore sent literally as Unicode input, rather than pretending it was
+  /// executed remotely.
+  void executeMacro(DirectorMacro macro) => sendText(macro.keySequence);
+
+  Future<void> refreshProfiles() async {
+    notifyListeners();
+  }
+
+  void switchControlToLocal() {
+    _state = _state.copyWith(focusLocation: 'LOCAL', isMirrored: false);
+    notifyListeners();
+  }
+
+  void switchControlToClient(String client) {
+    _state = _state.copyWith(focusLocation: client, isMirrored: false);
+    notifyListeners();
+  }
+
+  void switchToMirrorMode() {
+    final nextMirrored = !_state.isMirrored;
+    _state = _state.copyWith(
+      focusLocation: nextMirrored ? 'MIRRORED' : 'LOCAL',
+      isMirrored: nextMirrored,
+    );
+    notifyListeners();
+  }
+
+  void switchToProfile(String profile) {
+    _state = _state.copyWith(activeProfile: profile);
+    notifyListeners();
+  }
+
+  void toggleTransitions(bool enable) {
+    notifyListeners();
+  }
+
+  void toggleID() {
+    _state = _state.copyWith(isEnabled: !_state.isEnabled);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _nativeStateSub?.cancel();
+    _nativeLinkSub?.cancel();
+    _native.dispose();
+    super.dispose();
+  }
+}
