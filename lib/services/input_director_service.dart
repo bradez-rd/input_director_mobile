@@ -17,7 +17,18 @@ class InputDirectorService extends ChangeNotifier {
 
   LinkState _linkState = LinkState.disconnected;
   DirectorState _state = DirectorState.initial();
+  
+  // Configuraciones del usuario
+  String _host = '';
+  int _port = NativeUdpClient.defaultPort;
+  String _clientName = 'TABLET-ID';
+  String _targetHostName = '';
   double _mouseSensitivity = 1.6;
+  double _scrollSensitivity = 1.0;
+  bool _invertScroll = false;
+  int _keepAliveSeconds = 2;
+  bool _autoReconnect = true;
+
   final List<NativeLogEntry> _logs = [];
   final List<DirectorProfile> _profiles = [DirectorProfile.sample()];
   StreamSubscription? _nativeStateSub;
@@ -26,7 +37,22 @@ class InputDirectorService extends ChangeNotifier {
   LinkState get linkState => _linkState;
   DirectorState get state => _state;
   bool get isConnected => _state.isConnected;
+  
+  // Getters de configuración
+  String get host => _host;
+  int get port => _port;
+  String get clientName => _clientName;
+  String get targetHostName => _targetHostName;
   double get mouseSensitivity => _mouseSensitivity;
+  double get scrollSensitivity => _scrollSensitivity;
+  bool get invertScroll => _invertScroll;
+  int get keepAliveSeconds => _keepAliveSeconds;
+  bool get autoReconnect => _autoReconnect;
+
+  // Métricas de paquetes UDP
+  int get packetsSent => _native.packetsSent;
+  int get packetsReceived => _native.packetsReceived;
+
   List<NativeLogEntry> get logs => List.unmodifiable(_logs);
   List<DirectorProfile> get profiles => List.unmodifiable(_profiles);
 
@@ -41,14 +67,61 @@ class InputDirectorService extends ChangeNotifier {
     });
     _native.logStream.listen((entry) {
       _logs.insert(0, entry);
-      if (_logs.length > 200) _logs.removeLast();
+      if (_logs.length > 500) _logs.removeLast();
       notifyListeners();
     });
+  }
+
+  void updateSettings({
+    String? host,
+    int? port,
+    String? clientName,
+    String? targetHostName,
+    double? mouseSensitivity,
+    double? scrollSensitivity,
+    bool? invertScroll,
+    int? keepAliveSeconds,
+    bool? autoReconnect,
+  }) {
+    if (host != null) _host = host;
+    if (port != null) _port = port;
+    if (clientName != null) _clientName = clientName;
+    if (targetHostName != null) _targetHostName = targetHostName;
+    if (mouseSensitivity != null) _mouseSensitivity = mouseSensitivity;
+    if (scrollSensitivity != null) _scrollSensitivity = scrollSensitivity;
+    if (invertScroll != null) _invertScroll = invertScroll;
+    if (keepAliveSeconds != null) {
+      _keepAliveSeconds = keepAliveSeconds;
+      _native.setKeepAlive(keepAliveSeconds);
+    }
+    if (autoReconnect != null) _autoReconnect = autoReconnect;
+    notifyListeners();
   }
 
   void setSensitivity(double value) {
     _mouseSensitivity = value;
     notifyListeners();
+  }
+
+  void addLog(NativeLogLevel level, String message) {
+    _native.logUserMessage(level, message);
+  }
+
+  String exportLogsText() {
+    final buffer = StringBuffer();
+    buffer.writeln('# Input Director Mobile - Registro de Diagnóstico');
+    buffer.writeln('Fecha de exportación: ${DateTime.now().toIso8601String()}');
+    buffer.writeln('Estado: ${_state.isConnected ? "Conectado" : "Desconectado"}');
+    buffer.writeln('Paquetes: $packetsSent enviados / $packetsReceived recibidos');
+    buffer.writeln('----------------------------------------------------');
+    for (final entry in _logs) {
+      final levelStr = entry.level.name.toUpperCase().padRight(7);
+      final t = entry.timestamp;
+      final timeStr =
+          '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}.${t.millisecond.toString().padLeft(3, '0')}';
+      buffer.writeln('[$timeStr] [$levelStr] ${entry.message}');
+    }
+    return buffer.toString();
   }
 
   Future<void> connectNative(
@@ -86,7 +159,11 @@ class InputDirectorService extends ChangeNotifier {
   void mouseClick(String button, {int count = 1}) =>
       _native.click(button, count: count);
 
-  void mouseScroll(int delta) => _native.scroll(delta);
+  void mouseScroll(int delta) {
+    final effective =
+        (_scrollSensitivity * (_invertScroll ? -delta : delta)).round();
+    _native.scroll(effective);
+  }
 
   void keyTap(int vkCode) => _native.keyTap(vkCode);
 

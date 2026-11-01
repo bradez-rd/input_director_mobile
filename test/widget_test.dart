@@ -8,5 +8,19 @@ void main() {
     expect(find.text('Control'), findsOneWidget);
     expect(find.text('Pantalla'), findsOneWidget);
     expect(find.text('Red UDP'), findsOneWidget);
+    expect(find.text('Logs'), findsOneWidget);
+    expect(find.text('Config'), findsOneWidget);
+
+    // Switch to Config tab
+    await tester.tap(find.text('Config'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Sensibilidad de Cursor y Rueda'), findsOneWidget);
+
+    // Switch to Logs tab
+    await tester.tap(find.text('Logs'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Eventos'), findsOneWidget);
+    expect(find.text('Enviados'), findsOneWidget);
+    expect(find.text('Recibidos'), findsOneWidget);
   });
 }

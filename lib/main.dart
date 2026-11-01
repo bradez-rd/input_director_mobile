@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'services/input_director_service.dart';
 import 'theme/app_theme.dart';
+import 'ui/tabs/config_tab.dart';
 import 'ui/tabs/control_tab.dart';
+import 'ui/tabs/logs_tab.dart';
 import 'ui/tabs/macros_tab.dart';
 import 'ui/tabs/network_tab.dart';
 import 'ui/tabs/profiles_tab.dart';
@@ -69,12 +71,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       MacrosTab(service: _service),
       SecurityTab(service: _service),
       NetworkTab(service: _service),
+      LogsTab(service: _service),
+      ConfigTab(service: _service),
     ];
 
     return Scaffold(
       appBar: AppHeader(
         service: _service,
-        onOpenNetworkSettings: () => setState(() => _currentIndex = 6),
+        onOpenNetworkSettings: () => setState(() => _currentIndex = 8),
+        onOpenLogs: () => setState(() => _currentIndex = 7),
       ),
       body: IndexedStack(
         index: _currentIndex,
@@ -119,6 +124,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             icon: Icon(Icons.wifi_outlined),
             selectedIcon: Icon(Icons.wifi_rounded),
             label: 'Red UDP',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.terminal_outlined),
+            selectedIcon: Icon(Icons.terminal_rounded),
+            label: 'Logs',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings_rounded),
+            label: 'Config',
           ),
         ],
       ),

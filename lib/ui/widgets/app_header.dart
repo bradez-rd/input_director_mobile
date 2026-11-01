@@ -7,11 +7,13 @@ import '../../theme/app_theme.dart';
 class AppHeader extends StatelessWidget implements PreferredSizeWidget {
   final InputDirectorService service;
   final VoidCallback onOpenNetworkSettings;
+  final VoidCallback? onOpenLogs;
 
   const AppHeader({
     super.key,
     required this.service,
     required this.onOpenNetworkSettings,
+    this.onOpenLogs,
   });
 
   @override
@@ -48,12 +50,19 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
         ),
       ]),
       actions: [
+        if (onOpenLogs != null)
+          IconButton(
+            tooltip: 'Ver Logs',
+            icon: const Icon(Icons.terminal_rounded, size: 20),
+            onPressed: onOpenLogs,
+          ),
         Container(
             width: 8,
             height: 8,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-        const SizedBox(width: 12),
+        const SizedBox(width: 8),
         IconButton(
+            tooltip: 'Configuración',
             icon: const Icon(Icons.tune_rounded),
             onPressed: onOpenNetworkSettings),
       ],

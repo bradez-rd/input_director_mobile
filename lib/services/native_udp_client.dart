@@ -30,6 +30,9 @@ class NativeUdpClient {
   int _packetSequence = 1;
   String _clientName = 'TABLET-ID';
   String _targetHostName = '';
+  int _packetsSent = 0;
+  int _packetsReceived = 0;
+  int _keepAliveSeconds = 2;
 
   late final Uint8List _guid;
   bool _connected = false;
@@ -39,6 +42,12 @@ class NativeUdpClient {
   Stream<LinkState> get linkStream => _linkController.stream;
   Stream<NativeLogEntry> get logStream => _logController.stream;
   bool get connected => _connected;
+  int get packetsSent => _packetsSent;
+  int get packetsReceived => _packetsReceived;
+  String get clientName => _clientName;
+  String get targetHostName => _targetHostName;
+  int get port => _port;
+  String get currentHost => _target?.address ?? '';
 
   NativeUdpClient() {
     // Generar GUID Windows v4 estable para esta sesión
@@ -137,6 +146,7 @@ class NativeUdpClient {
     if (event != RawSocketEvent.read) return;
     Datagram? datagram;
     while ((datagram = _socket?.receive()) != null) {
+      _packetsReceived++;
       final data = datagram!.data;
       if (data.length < _headerSize || !_validHeader(data)) {
         _log(NativeLogLevel.warning,
@@ -158,7 +168,7 @@ class NativeUdpClient {
         _sendSessionConfirmation();
         _keepAliveTimer?.cancel();
         _keepAliveTimer = Timer.periodic(
-          const Duration(seconds: 2),
+          Duration(seconds: _keepAliveSeconds),
           (_) => _sendSessionConfirmation(),
         );
 
@@ -275,8 +285,23 @@ class NativeUdpClient {
           'UDP incompleto: $sent de ${data.length} bytes enviados.');
       return false;
     }
+    _packetsSent++;
     return true;
   }
+
+  void setKeepAlive(int seconds) {
+    _keepAliveSeconds = seconds.clamp(1, 10);
+    if (_connected && _keepAliveTimer != null) {
+      _keepAliveTimer?.cancel();
+      _keepAliveTimer = Timer.periodic(
+        Duration(seconds: _keepAliveSeconds),
+        (_) => _sendSessionConfirmation(),
+      );
+    }
+  }
+
+  void logUserMessage(NativeLogLevel level, String message) =>
+      _log(level, message);
 
   void queueMouseMove(Offset delta, {double sensitivity = 1.6}) {
     _pendingDelta += delta * sensitivity;
