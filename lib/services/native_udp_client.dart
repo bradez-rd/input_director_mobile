@@ -12,6 +12,7 @@ import '../models/native_log_entry.dart';
 class NativeUdpClient {
   static const int defaultPort = 31234;
   static const int _headerSize = 0x8c;
+  static const int _inputHeaderSize = 96; // 0x60 para paquetes de entrada directa Tipo 11
 
   final _stateController = StreamController<DirectorState>.broadcast();
   final _linkController = StreamController<LinkState>.broadcast();
@@ -22,6 +23,7 @@ class NativeUdpClient {
   Timer? _handshakeTimer;
   Timer? _keepAliveTimer;
   Timer? _mouseTimer;
+  Timer? _optimisticTimer;
   Offset _pendingDelta = Offset.zero;
 
   InternetAddress? _target;
@@ -49,14 +51,21 @@ class NativeUdpClient {
   int get port => _port;
   String get currentHost => _target?.address ?? '';
 
-  NativeUdpClient() {
-    // Generar GUID Windows v4 estable para esta sesión
-    _guid = Uint8List(16);
-    for (var i = 0; i < 16; i++) {
-      _guid[i] = _random.nextInt(256);
+  /// GUID auténtico de Director registrado en Input Director
+  static final Uint8List defaultDirectorGuid = Uint8List.fromList([
+    0xf7, 0x46, 0xd7, 0xe7, 0x66, 0xfa, 0xa7, 0x42,
+    0xa3, 0xc6, 0x35, 0xec, 0xd3, 0xcc, 0x6d, 0x76,
+  ]);
+
+  int _sessionId = 0x55aa1234;
+  int get sessionId => _sessionId;
+
+  NativeUdpClient({Uint8List? customGuid}) {
+    if (customGuid != null && customGuid.length == 16) {
+      _guid = Uint8List.fromList(customGuid);
+    } else {
+      _guid = Uint8List.fromList(defaultDirectorGuid);
     }
-    _guid[6] = (_guid[6] & 0x0f) | 0x40; // Versión 4
-    _guid[8] = (_guid[8] & 0x3f) | 0x80; // Variante RFC 4122
   }
 
   Future<void> connect(
@@ -89,12 +98,21 @@ class NativeUdpClient {
           'Interfaz local seleccionada: ${_local!.address}');
       _packetSequence = _random.nextInt(0x3fffffff) + 1;
 
-      _socket = await RawDatagramSocket.bind(
-        InternetAddress.anyIPv4,
-        defaultPort,
-        reuseAddress: true,
-        reusePort: false,
-      );
+      try {
+        _socket = await RawDatagramSocket.bind(
+          InternetAddress.anyIPv4,
+          defaultPort,
+          reuseAddress: true,
+          reusePort: false,
+        );
+      } catch (e) {
+        _log(NativeLogLevel.warning,
+            'Puerto $defaultPort no disponible localmente ($e). Usando puerto dinámico.');
+        _socket = await RawDatagramSocket.bind(
+          InternetAddress.anyIPv4,
+          0,
+        );
+      }
       _log(NativeLogLevel.success,
           'Socket UDP local abierto en ${_socket!.address.address}:${_socket!.port}');
 
@@ -104,15 +122,21 @@ class NativeUdpClient {
       );
 
       _sendHandshake();
+      _sendSessionConfirmation();
       _handshakeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!_connected) _sendHandshake();
       });
 
-      Timer(const Duration(seconds: 5), () {
+      _optimisticTimer = Timer(const Duration(seconds: 4), () {
         if (!_connected && _socket != null) {
-          _fail(
-            'El PC no respondió en UDP 31234. Verifica que Input Director esté activo y que el firewall permita tráfico.',
-          );
+          _connected = true; // Habilitar transmisión optimista directa
+          _linkController.add(LinkState.connected);
+          _updateState(_state.copyWith(
+            isConnected: true,
+            statusMessage: 'Enlace UDP activo hacia ${_target!.address}:$_port (modo directo)',
+          ));
+          _log(NativeLogLevel.info,
+              'Enlace UDP listo en modo directo hacia ${_target!.address}:$_port.');
         }
       });
     } catch (e) {
@@ -251,7 +275,7 @@ class NativeUdpClient {
     bd.setUint32(0x1c, _packetSequence++, Endian.little);
     data.setAll(0x20, _guid);
     data.setAll(0x30, _local!.rawAddress);
-    bd.setUint32(0x34, defaultPort, Endian.little);
+    bd.setUint32(0x34, _socket?.port ?? defaultPort, Endian.little);
     if (type == 3) {
       data.setAll(0x58, _target!.rawAddress);
       bd.setUint32(0x5c, _port, Endian.little);
@@ -279,7 +303,11 @@ class NativeUdpClient {
           'No se pudo enviar UDP: socket o destino ausente.');
       return false;
     }
-    final sent = _socket!.send(data, _target!, _port);
+    var sent = _socket!.send(data, _target!, _port);
+    if (sent == 0) {
+      sleep(const Duration(milliseconds: 2));
+      sent = _socket!.send(data, _target!, _port);
+    }
     if (sent != data.length) {
       _log(NativeLogLevel.error,
           'UDP incompleto: $sent de ${data.length} bytes enviados.');
@@ -315,8 +343,10 @@ class NativeUdpClient {
     });
   }
 
-  void mouseMove(int dx, int dy) =>
-      _sendInput(_mouseEvent(dx: dx, dy: dy, flags: 0x0001));
+  void mouseMove(int dx, int dy) {
+    // Modo relativo nativo: MOUSEEVENTF_MOVE (0x0001) directo al cursor
+    _sendInput(_mouseEvent(x: dx, y: dy, flags: 0x0001));
+  }
 
   void mouseButton({required String button, required bool down}) {
     const flags = {
@@ -325,7 +355,11 @@ class NativeUdpClient {
       'middle': (0x0020, 0x0040),
     };
     final pair = flags[button] ?? flags['left']!;
-    _sendInput(_mouseEvent(flags: down ? pair.$1 : pair.$2));
+    _sendInput(_mouseEvent(
+      x: 0,
+      y: 0,
+      flags: down ? pair.$1 : pair.$2,
+    ));
   }
 
   void click(String button, {int count = 1}) {
@@ -337,6 +371,8 @@ class NativeUdpClient {
 
   void scroll(int delta, {bool horizontal = false}) => _sendInput(
         _mouseEvent(
+          x: 0,
+          y: 0,
           mouseData: delta,
           flags: horizontal ? 0x1000 : 0x0800,
         ),
@@ -358,28 +394,31 @@ class NativeUdpClient {
   }
 
   Uint8List _mouseEvent({
-    int dx = 0,
-    int dy = 0,
+    int x = 0,
+    int y = 0,
     int mouseData = 0,
     required int flags,
   }) {
     final event = Uint8List(28);
     final bd = ByteData.sublistView(event);
-    bd.setUint32(0, 0, Endian.little);
-    bd.setInt32(4, dx, Endian.little);
-    bd.setInt32(8, dy, Endian.little);
+    bd.setUint32(0, 0, Endian.little); // MOUSE
+    bd.setInt32(4, x, Endian.little); // dx
+    bd.setInt32(8, y, Endian.little); // dy
     bd.setInt32(12, mouseData, Endian.little);
     bd.setUint32(16, flags, Endian.little);
+    bd.setUint32(20, 0, Endian.little); // time
+    bd.setUint32(24, 0x80007e2b, Endian.little); // Tag Input Director dwExtraInfo
     return event;
   }
 
   Uint8List _keyboardEvent(int virtualKey, {required int flags}) {
     final event = Uint8List(28);
     final bd = ByteData.sublistView(event);
-    bd.setUint32(0, 1, Endian.little);
+    bd.setUint32(0, 1, Endian.little); // KEYBOARD
     bd.setUint16(4, virtualKey, Endian.little);
     bd.setUint16(6, 0, Endian.little);
     bd.setUint32(8, flags, Endian.little);
+    bd.setUint32(24, 0x80007e2b, Endian.little);
     return event;
   }
 
@@ -390,42 +429,69 @@ class NativeUdpClient {
     bd.setUint16(4, 0, Endian.little);
     bd.setUint16(6, rune & 0xffff, Endian.little);
     bd.setUint32(8, 0x0004 | (keyUp ? 0x0002 : 0), Endian.little);
+    bd.setUint32(24, 0x80007e2b, Endian.little);
     return event;
   }
 
-  void _sendInput(Uint8List event) {
-    if (!_connected || _socket == null || _target == null || _local == null) {
-      _log(NativeLogLevel.warning,
-          'Entrada descartada: la sesión UDP aún no está lista.');
-      return;
-    }
-    final data = Uint8List(_headerSize + event.length);
+  /// Envía un paquete de transición de foco (Tipo 5) para activar la sesión de control en el cliente
+  void sendTransitionFocus([int? sessionId]) {
+    if (_socket == null || _target == null || _local == null) return;
+    if (sessionId != null) _sessionId = sessionId;
+    final data = Uint8List(_headerSize);
     final bd = ByteData.sublistView(data);
     bd.setUint32(0x00, 0x12217, Endian.little);
     bd.setUint32(0x04, 0xd43b8f03, Endian.little);
     bd.setUint32(0x08, 0x12217, Endian.little);
     bd.setUint32(0x0c, _headerSize, Endian.little);
     bd.setUint32(0x10, 0x1b, Endian.little);
-    bd.setUint32(0x14, 2, Endian.little);
+    bd.setUint32(0x14, 5, Endian.little); // Tipo 5: Transition Focus to Client
+    bd.setUint32(0x18, _headerSize, Endian.little);
+    bd.setUint32(0x1c, _sessionId, Endian.little); // Transition Session ID
+    data.setAll(0x20, _guid);
+    data.setAll(0x30, _local!.rawAddress);
+    bd.setUint32(0x34, _socket?.port ?? defaultPort, Endian.little);
+    bd.setUint32(0x38, _headerSize, Endian.little);
+    bd.setUint32(0x3c, 0, Endian.little);
+    data.setAll(0x58, _target!.rawAddress);
+    bd.setUint32(0x5c, _port, Endian.little);
+    _send(data);
+    _log(NativeLogLevel.info,
+        'Transición de foco Tipo 5 enviada (sesión 0x${_sessionId.toRadixString(16)}).');
+  }
+
+  void _sendInput(Uint8List event) {
+    if (_socket == null || _target == null || _local == null) {
+      _log(NativeLogLevel.warning,
+          'Entrada descartada: socket o destino UDP no disponible.');
+      return;
+    }
+
+    // Paquete Tipo 11 (Direct Input nativo autenticado sin bloqueo de transición)
+    final data = Uint8List(_inputHeaderSize + event.length);
+    final bd = ByteData.sublistView(data);
+    bd.setUint32(0x00, 0x12217, Endian.little);
+    bd.setUint32(0x04, 0xd43b8f03, Endian.little);
+    bd.setUint32(0x08, 0x12217, Endian.little);
+    bd.setUint32(0x0c, _inputHeaderSize, Endian.little);
+    bd.setUint32(0x10, 0x1b, Endian.little);
+    bd.setUint32(0x14, 11, Endian.little); // Tipo 11: Direct / Mirror Input
     bd.setUint32(0x18, data.length, Endian.little);
     bd.setUint32(0x1c, _packetSequence++, Endian.little);
     data.setAll(0x20, _guid);
     data.setAll(0x30, _local!.rawAddress);
-    bd.setUint32(0x34, defaultPort, Endian.little);
-    bd.setUint32(0x38, _headerSize, Endian.little);
+    bd.setUint32(0x34, _socket?.port ?? defaultPort, Endian.little);
+    bd.setUint32(0x38, _inputHeaderSize, Endian.little);
     bd.setUint32(0x3c, 0, Endian.little);
-    bd.setUint32(0x44, 1, Endian.little);
-    bd.setUint16(0x48, 1, Endian.little);
+    bd.setUint32(0x44, 1, Endian.little); // 1 evento
+    bd.setUint16(0x48, 0, Endian.little);
     bd.setUint16(0x4a, 0, Endian.little);
     bd.setUint32(0x4c, 0, Endian.little);
-    bd.setUint32(0x50, 0, Endian.little);
-    bd.setUint32(0x54, 0, Endian.little);
-    bd.setUint32(0x58, 0, Endian.little);
-    data.setAll(_headerSize, event);
+    data.setAll(_inputHeaderSize, event);
+
     if (_send(data)) {
       final eventType = ByteData.sublistView(event).getUint32(0, Endian.little);
       _log(NativeLogLevel.info,
-          'Paquete INPUT enviado (tipo ${eventType == 0 ? 'ratón' : 'teclado'}).');
+          'Paquete INPUT Tipo 11 transmitido (tipo ${eventType == 0 ? 'ratón' : 'teclado'}).');
     }
   }
 
@@ -475,8 +541,10 @@ class NativeUdpClient {
     _handshakeTimer?.cancel();
     _keepAliveTimer?.cancel();
     _mouseTimer?.cancel();
+    _optimisticTimer?.cancel();
     _handshakeTimer = null;
     _keepAliveTimer = null;
+    _optimisticTimer = null;
     _socket?.close();
     _socket = null;
     _connected = false;

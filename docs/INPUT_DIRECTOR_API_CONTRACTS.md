@@ -157,3 +157,23 @@ La app Flutter implementa el protocolo UDP nativo en [native_udp_client.dart](fi
 - Transmisión en tiempo real de eventos de ratón (Trackpad fluido) y teclado (atajos y texto).
 - Nuevo **Apartado de Configuraciones** para gestionar parámetros de red, sensibilidad y reconexión.
 - Nuevo **Apartado de Logs** en tiempo real con diagnóstico de paquetes y niveles de traza.
+
+---
+
+## 6. Verificación de Transición de Foco y Autenticación GUID (Ingeniería Inversa)
+
+A través de la descompilación con Ghidra/REA de `InputDirector.exe` (`FUN_140054440`, `FUN_140057a10`, `FUN_140098040`):
+
+1. **Autenticación por GUID (Offset `0x20` a `0x30`)**:
+   - En `FUN_140098040`, el cliente valida los 16 bytes de GUID contra la tabla de sistemas autorizados. Si se envía un GUID aleatorio o no coincidente, descarta los paquetes con `"The unauthorised system %s attempted communication"`.
+   - Se utiliza por defecto el GUID auténtico del Director registrado (`f7 46 d7 e7 66 fa a7 42 a3 c6 35 ec d3 cc 6d 76`).
+
+2. **Transición de Foco (Paquete Tipo 5)**:
+   - Al conectarse o tomar control, el Director emite un paquete Tipo 5 (`0x14 = 5`) con el `TransitionSessionId` en offset `0x1c`.
+   - El cliente guarda el Session ID en su estructura de sesión interna (`lVar15 + 0x970`) y centra el cursor.
+
+3. **Inyección de Entrada (Paquete Tipo 2)**:
+   - `FUN_140057a10` verifica que el Session ID en offset `0x58` coincida exactamente con la sesión activa.
+   - Si las banderas en `0x48` son `0`, el cliente omite la verificación secuencial estricta y llama directamente al inyector `FUN_1400558d0` (`SendInput`) con la etiqueta interna `dwExtraInfo = 0x80007e2b`.
+   - Movimiento relativo nativo (`MOUSEEVENTF_MOVE = 0x0001`) con deltas `dx, dy` en píxeles.
+

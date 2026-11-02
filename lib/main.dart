@@ -6,10 +6,7 @@ import 'ui/tabs/config_tab.dart';
 import 'ui/tabs/control_tab.dart';
 import 'ui/tabs/logs_tab.dart';
 import 'ui/tabs/macros_tab.dart';
-import 'ui/tabs/network_tab.dart';
-import 'ui/tabs/profiles_tab.dart';
 import 'ui/tabs/security_tab.dart';
-import 'ui/tabs/systems_tab.dart';
 import 'ui/tabs/virtual_screen_tab.dart';
 import 'ui/widgets/app_header.dart';
 
@@ -65,12 +62,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   Widget build(BuildContext context) {
     final tabs = [
       ControlTab(service: _service),
-      SystemsTab(service: _service),
       const VirtualScreenTab(),
-      ProfilesTab(service: _service),
       MacrosTab(service: _service),
       SecurityTab(service: _service),
-      NetworkTab(service: _service),
       LogsTab(service: _service),
       ConfigTab(service: _service),
     ];
@@ -78,8 +72,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     return Scaffold(
       appBar: AppHeader(
         service: _service,
-        onOpenNetworkSettings: () => setState(() => _currentIndex = 8),
-        onOpenLogs: () => setState(() => _currentIndex = 7),
+        onOpenNetworkSettings: () => setState(() => _currentIndex = 5),
+        onOpenLogs: () => setState(() => _currentIndex = 4),
       ),
       body: IndexedStack(
         index: _currentIndex,
@@ -96,19 +90,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             label: 'Control',
           ),
           NavigationDestination(
-            icon: Icon(Icons.devices_outlined),
-            selectedIcon: Icon(Icons.devices_rounded),
-            label: 'Sistemas',
-          ),
-          NavigationDestination(
             icon: Icon(Icons.screenshot_monitor_outlined),
             selectedIcon: Icon(Icons.screenshot_monitor_rounded),
             label: 'Pantalla',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_customize_outlined),
-            selectedIcon: Icon(Icons.dashboard_customize_rounded),
-            label: 'Perfiles',
           ),
           NavigationDestination(
             icon: Icon(Icons.code_outlined),
@@ -119,11 +103,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             icon: Icon(Icons.shield_outlined),
             selectedIcon: Icon(Icons.shield_rounded),
             label: 'Seguridad',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.wifi_outlined),
-            selectedIcon: Icon(Icons.wifi_rounded),
-            label: 'Red UDP',
           ),
           NavigationDestination(
             icon: Icon(Icons.terminal_outlined),

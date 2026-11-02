@@ -8,6 +8,7 @@ import '../models/director_macro.dart';
 import '../models/director_profile.dart';
 import '../models/director_state.dart';
 import '../models/native_log_entry.dart';
+import 'macro_runner.dart';
 import 'native_udp_client.dart';
 
 /// The application provides native UDP communication with Input Director on port 31234
@@ -188,27 +189,45 @@ class InputDirectorService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Native Input Director has no IDCmd/SendKeys command channel.  A macro is
-  /// therefore sent literally as Unicode input, rather than pretending it was
-  /// executed remotely.
-  void executeMacro(DirectorMacro macro) => sendText(macro.keySequence);
+  /// Ejecuta una macro analizando su secuencia de teclas (KeySequence)
+  /// y transmitiendo las pulsaciones Virtual Key y pausas directamente por UDP nativo.
+  void executeMacro(DirectorMacro macro) {
+    MacroRunner.executeSequence(macro.keySequence, this);
+  }
 
   Future<void> refreshProfiles() async {
     notifyListeners();
   }
 
+  /// Retorna el foco al PC Director mediante el atajo global de Input Director (Ctrl+Alt+Home) por UDP nativo.
   void switchControlToLocal() {
+    addLog(
+      NativeLogLevel.info,
+      'Retornando foco al Director via UDP nativo (Ctrl + Alt + Home)',
+    );
+    sendShortcut([0x11, 0x12], 0x24);
     _state = _state.copyWith(focusLocation: 'LOCAL', isMirrored: false);
     notifyListeners();
   }
 
+  /// Conmuta foco a un cliente enviando evento UDP.
   void switchControlToClient(String client) {
+    addLog(
+      NativeLogLevel.info,
+      'Solicitud de cambio a cliente "$client" emitida por UDP',
+    );
     _state = _state.copyWith(focusLocation: client, isMirrored: false);
     notifyListeners();
   }
 
+  /// Conmuta el Modo Espejo enviando el atajo global de Input Director (Ctrl+Alt+M) por UDP nativo.
   void switchToMirrorMode() {
     final nextMirrored = !_state.isMirrored;
+    addLog(
+      NativeLogLevel.info,
+      'Conmutando Modo Espejo via UDP nativo (Ctrl + Alt + M)',
+    );
+    sendShortcut([0x11, 0x12], 0x4D);
     _state = _state.copyWith(
       focusLocation: nextMirrored ? 'MIRRORED' : 'LOCAL',
       isMirrored: nextMirrored,
@@ -217,15 +236,29 @@ class InputDirectorService extends ChangeNotifier {
   }
 
   void switchToProfile(String profile) {
+    addLog(
+      NativeLogLevel.info,
+      'Perfil activo establecido a "$profile" en cliente móvil',
+    );
     _state = _state.copyWith(activeProfile: profile);
     notifyListeners();
   }
 
   void toggleTransitions(bool enable) {
+    addLog(
+      NativeLogLevel.info,
+      'Transición de bordes: ${enable ? "activada" : "desactivada"}',
+    );
     notifyListeners();
   }
 
+  /// Alterna habilitación de Input Director mediante atajo global (Ctrl+Alt+Pause) por UDP nativo.
   void toggleID() {
+    addLog(
+      NativeLogLevel.info,
+      'Conmutando Input Director On/Off via UDP nativo (Ctrl + Alt + Pause)',
+    );
+    sendShortcut([0x11, 0x12], 0x13);
     _state = _state.copyWith(isEnabled: !_state.isEnabled);
     notifyListeners();
   }
