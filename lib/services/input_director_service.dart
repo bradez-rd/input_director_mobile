@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:logger/logger.dart';
 
 import '../models/connection_mode.dart';
 import '../models/director_macro.dart';
 import '../models/director_profile.dart';
 import '../models/director_state.dart';
 import '../models/native_log_entry.dart';
+import 'android_virtual_display_service.dart';
 import 'macro_runner.dart';
 import 'native_udp_client.dart';
 
@@ -15,10 +17,18 @@ import 'native_udp_client.dart';
 /// along with system profiles, macros, monitor layout, and virtual screen controls.
 class InputDirectorService extends ChangeNotifier {
   final NativeUdpClient _native = NativeUdpClient();
+  final Logger _diagnosticLogger = Logger(
+    printer: PrettyPrinter(
+      methodCount: 0,
+      errorMethodCount: 3,
+      lineLength: 120,
+      dateTimeFormat: DateTimeFormat.onlyTimeAndSinceStart,
+    ),
+  );
 
   LinkState _linkState = LinkState.disconnected;
   DirectorState _state = DirectorState.initial();
-  
+
   // Configuraciones del usuario
   String _host = '';
   int _port = NativeUdpClient.defaultPort;
@@ -29,16 +39,18 @@ class InputDirectorService extends ChangeNotifier {
   bool _invertScroll = false;
   int _keepAliveSeconds = 2;
   bool _autoReconnect = true;
+  bool _receiverMode = false;
 
   final List<NativeLogEntry> _logs = [];
   final List<DirectorProfile> _profiles = [DirectorProfile.sample()];
   StreamSubscription? _nativeStateSub;
   StreamSubscription? _nativeLinkSub;
+  StreamSubscription<EdgeTransitionEvent>? _edgeTransitionSub;
 
   LinkState get linkState => _linkState;
   DirectorState get state => _state;
   bool get isConnected => _state.isConnected;
-  
+
   // Getters de configuración
   String get host => _host;
   int get port => _port;
@@ -49,6 +61,7 @@ class InputDirectorService extends ChangeNotifier {
   bool get invertScroll => _invertScroll;
   int get keepAliveSeconds => _keepAliveSeconds;
   bool get autoReconnect => _autoReconnect;
+  bool get receiverMode => _receiverMode;
 
   // Métricas de paquetes UDP
   int get packetsSent => _native.packetsSent;
@@ -69,8 +82,46 @@ class InputDirectorService extends ChangeNotifier {
     _native.logStream.listen((entry) {
       _logs.insert(0, entry);
       if (_logs.length > 500) _logs.removeLast();
+      _writeDiagnosticLog(entry);
       notifyListeners();
     });
+    _edgeTransitionSub = AndroidVirtualDisplayService()
+        .edgeTransitionStream
+        .listen((event) {
+      addLog(
+        NativeLogLevel.info,
+        'Borde de pantalla alcanzado (borde ${event.edge}). Devolviendo cursor al PC.',
+      );
+      _native.sendEdgeTransition(
+        edge: event.edge,
+        positionFraction: event.positionFraction,
+      );
+    });
+    unawaited(_restoreReceiverMode());
+    // Esta aplicación funciona como control remoto directo. No anunciamos la
+    // tablet como "Client System" al iniciar: hacerlo permite que el Director
+    // transfiera el foco del mouse físico a Android al cruzar un borde.
+  }
+
+  void _writeDiagnosticLog(NativeLogEntry entry) {
+    switch (entry.level) {
+      case NativeLogLevel.success:
+      case NativeLogLevel.info:
+        _diagnosticLogger.i(entry.message);
+      case NativeLogLevel.warning:
+        _diagnosticLogger.w(entry.message);
+      case NativeLogLevel.error:
+        _diagnosticLogger.e(entry.message);
+    }
+  }
+
+  Future<void> _restoreReceiverMode() async {
+    if (!await AndroidVirtualDisplayService().getReceiverMode()) return;
+    _receiverMode = true;
+    await _native.startServer(clientName: _clientName);
+    addLog(NativeLogLevel.info,
+        'Modo receptor restaurado: el Director puede controlar Android.');
+    notifyListeners();
   }
 
   void updateSettings({
@@ -86,7 +137,10 @@ class InputDirectorService extends ChangeNotifier {
   }) {
     if (host != null) _host = host;
     if (port != null) _port = port;
-    if (clientName != null) _clientName = clientName;
+    if (clientName != null) {
+      _clientName = clientName;
+      _native.setClientName(clientName);
+    }
     if (targetHostName != null) _targetHostName = targetHostName;
     if (mouseSensitivity != null) _mouseSensitivity = mouseSensitivity;
     if (scrollSensitivity != null) _scrollSensitivity = scrollSensitivity;
@@ -112,8 +166,10 @@ class InputDirectorService extends ChangeNotifier {
     final buffer = StringBuffer();
     buffer.writeln('# Input Director Mobile - Registro de Diagnóstico');
     buffer.writeln('Fecha de exportación: ${DateTime.now().toIso8601String()}');
-    buffer.writeln('Estado: ${_state.isConnected ? "Conectado" : "Desconectado"}');
-    buffer.writeln('Paquetes: $packetsSent enviados / $packetsReceived recibidos');
+    buffer.writeln(
+        'Estado: ${_state.isConnected ? "Conectado" : "Desconectado"}');
+    buffer.writeln(
+        'Paquetes: $packetsSent enviados / $packetsReceived recibidos');
     buffer.writeln('----------------------------------------------------');
     for (final entry in _logs) {
       final levelStr = entry.level.name.toUpperCase().padRight(7);
@@ -130,6 +186,7 @@ class InputDirectorService extends ChangeNotifier {
     int port = NativeUdpClient.defaultPort,
     String clientName = 'TABLET-ID',
   }) {
+    _receiverMode = false;
     if (kIsWeb) {
       _linkState = LinkState.error;
       _state = _state.copyWith(
@@ -143,8 +200,33 @@ class InputDirectorService extends ChangeNotifier {
     return _native.connect(host, port: port, clientName: clientName);
   }
 
+  /// Habilita el modo cliente de forma explícita. Al abrir la aplicación
+  /// permanece apagado, para que el cursor del PC no salte a Android.
+  Future<void> setReceiverMode(bool enabled) async {
+    if (enabled == _receiverMode) return;
+
+    await _native.disconnect();
+    _receiverMode = enabled;
+    await AndroidVirtualDisplayService().setReceiverMode(enabled);
+    if (enabled) {
+      await _native.startServer(clientName: _clientName);
+      addLog(
+        NativeLogLevel.info,
+        'Modo receptor activado: el Director puede enviar entrada a Android.',
+      );
+    } else {
+      addLog(
+        NativeLogLevel.info,
+        'Modo receptor desactivado: la tablet ya no acepta transiciones del Director.',
+      );
+    }
+    notifyListeners();
+  }
+
   Future<void> disconnect() async {
     await _native.disconnect();
+    _receiverMode = false;
+    await AndroidVirtualDisplayService().setReceiverMode(false);
     _linkState = LinkState.disconnected;
     _state = _state.copyWith(
       isConnected: false,
@@ -199,13 +281,14 @@ class InputDirectorService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Retorna el foco al PC Director mediante el atajo global de Input Director (Ctrl+Alt+Home) por UDP nativo.
+  /// Retorna el foco al PC Director mediante el atajo global de Input Director (Ctrl+Alt+Home) y paquete de transición Tipo 7.
   void switchControlToLocal() {
     addLog(
       NativeLogLevel.info,
-      'Retornando foco al Director via UDP nativo (Ctrl + Alt + Home)',
+      'Retornando foco al Director via UDP nativo (Ctrl + Alt + Home / Tipo 7)',
     );
     sendShortcut([0x11, 0x12], 0x24);
+    _native.sendEdgeTransition(edge: 1, positionFraction: 0.5);
     _state = _state.copyWith(focusLocation: 'LOCAL', isMirrored: false);
     notifyListeners();
   }
@@ -267,6 +350,7 @@ class InputDirectorService extends ChangeNotifier {
   void dispose() {
     _nativeStateSub?.cancel();
     _nativeLinkSub?.cancel();
+    _edgeTransitionSub?.cancel();
     _native.dispose();
     super.dispose();
   }

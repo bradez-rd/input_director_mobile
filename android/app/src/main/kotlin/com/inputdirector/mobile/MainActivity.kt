@@ -11,17 +11,22 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterActivity(), VirtualOverlayService.EdgeTransitionListener {
 
     private val CHANNEL = "com.inputdirector.mobile/virtual_display"
     private var virtualDisplayHelper: VirtualDisplayHelper? = null
+    private var methodChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
         virtualDisplayHelper = VirtualDisplayHelper(this)
+        VirtualOverlayService.edgeTransitionListener = this
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        methodChannel = channel
+
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 // 1. Detección de Pantallas
                 "getDisplayInfo" -> {
@@ -71,6 +76,10 @@ class MainActivity : FlutterActivity() {
 
                 // 3. Control del Servicio de Superposición (Overlay)
                 "startOverlayService" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
                     val intent = Intent(this, VirtualOverlayService::class.java)
                     ContextCompat.startForegroundService(this, intent)
                     result.success(true)
@@ -86,12 +95,33 @@ class MainActivity : FlutterActivity() {
                 "isAccessibilityRunning" -> {
                     result.success(AndroidInputAccessibilityService.isRunning)
                 }
+                "getReceiverMode" -> {
+                    result.success(
+                        getSharedPreferences("input_director_mobile", Context.MODE_PRIVATE)
+                            .getBoolean("receiver_mode", true)
+                    )
+                }
+                "setReceiverMode" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    getSharedPreferences("input_director_mobile", Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean("receiver_mode", enabled)
+                        .apply()
+                    result.success(true)
+                }
 
                 // 4. Mouse Virtual sobre Aplicaciones Externas
                 "updateMousePosition" -> {
                     val dx = (call.argument<Double>("dx") ?: 0.0).toFloat()
                     val dy = (call.argument<Double>("dy") ?: 0.0).toFloat()
                     val sensitivity = (call.argument<Double>("sensitivity") ?: 1.0).toFloat()
+                    if (!VirtualOverlayService.isRunning &&
+                        (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this))) {
+                        ContextCompat.startForegroundService(
+                            this,
+                            Intent(this, VirtualOverlayService::class.java)
+                        )
+                    }
                     VirtualOverlayService.updatePosition(dx, dy, sensitivity)
                     result.success(true)
                 }
@@ -121,12 +151,25 @@ class MainActivity : FlutterActivity() {
                 "injectText" -> {
                     val text = call.argument<String>("text") ?: ""
                     val accessibility = AndroidInputAccessibilityService.instance
-                    if (accessibility != null) {
-                        val ok = accessibility.injectText(text)
-                        result.success(ok)
-                    } else {
-                        result.success(false)
+                    val handled = accessibility?.injectText(text) ?: false
+                    if (!handled) {
+                        RootInputManager.text(text)
                     }
+                    result.success(true)
+                }
+                "injectVirtualKey" -> {
+                    val virtualKey = call.argument<Int>("virtualKey") ?: 0
+                    val scanCode = call.argument<Int>("scanCode") ?: 0
+                    val keyUp = call.argument<Boolean>("keyUp") ?: false
+                    val accessibility = AndroidInputAccessibilityService.instance
+                    val handled = accessibility?.injectVirtualKey(virtualKey, scanCode, keyUp) ?: false
+                    if (!handled && !keyUp) {
+                        val androidCode = AndroidInputAccessibilityService.windowsVirtualKeyToAndroid(virtualKey)
+                        if (androidCode != null) {
+                            RootInputManager.keyEvent(androidCode)
+                        }
+                    }
+                    result.success(true)
                 }
                 "performGlobalAction" -> {
                     val actionName = call.argument<String>("action") ?: "back"
@@ -142,7 +185,14 @@ class MainActivity : FlutterActivity() {
                         val ok = accessibility.triggerGlobalAction(actionCode)
                         result.success(ok)
                     } else {
-                        result.success(false)
+                        // Fallback por root
+                        when (actionName) {
+                            "back" -> RootInputManager.keyEvent(4)
+                            "home" -> RootInputManager.keyEvent(3)
+                            "recents" -> RootInputManager.keyEvent(187)
+                            "notifications" -> RootInputManager.execute("cmd statusbar expand-notifications")
+                        }
+                        result.success(true)
                     }
                 }
 
@@ -175,6 +225,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onEdgeTransition(edge: Int, positionFraction: Float) {
+        runOnUiThread {
+            methodChannel?.invokeMethod(
+                "onEdgeTransition",
+                mapOf("edge" to edge, "position" to positionFraction.toDouble())
+            )
+        }
+    }
+
     private fun isAccessibilityServiceEnabled(): Boolean {
         val expectedServiceName = "$packageName/${AndroidInputAccessibilityService::class.java.canonicalName}"
         val enabledServices = Settings.Secure.getString(
@@ -194,6 +253,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        VirtualOverlayService.edgeTransitionListener = null
         virtualDisplayHelper?.releaseVirtualDisplay()
         super.onDestroy()
     }

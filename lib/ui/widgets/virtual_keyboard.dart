@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../services/android_virtual_display_service.dart';
 import '../../services/input_director_service.dart';
 import '../../theme/app_theme.dart';
+
+enum KeyboardTarget { remote, local }
 
 class VirtualKeyboard extends StatefulWidget {
   final InputDirectorService service;
@@ -14,10 +17,27 @@ class VirtualKeyboard extends StatefulWidget {
 
 class _VirtualKeyboardState extends State<VirtualKeyboard> {
   final _textController = TextEditingController();
+  KeyboardTarget _target = KeyboardTarget.local;
   bool _ctrlActive = false;
   bool _altActive = false;
   bool _shiftActive = false;
   bool _winActive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _target = widget.service.isConnected
+        ? KeyboardTarget.remote
+        : KeyboardTarget.local;
+  }
+
+  @override
+  void didUpdateWidget(covariant VirtualKeyboard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.service.isConnected && _target == KeyboardTarget.remote) {
+      _target = KeyboardTarget.local;
+    }
+  }
 
   @override
   void dispose() {
@@ -25,10 +45,18 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
     super.dispose();
   }
 
+  bool get _isTargetRemote =>
+      _target == KeyboardTarget.remote && widget.service.isConnected;
+
   void _sendText() {
     final text = _textController.text;
     if (text.isEmpty) return;
-    widget.service.sendText(text);
+
+    if (_isTargetRemote) {
+      widget.service.sendText(text);
+    } else {
+      AndroidVirtualDisplayService().injectText(text);
+    }
     _textController.clear();
   }
 
@@ -39,17 +67,35 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
     if (_shiftActive) modifiers.add(0x10);
     if (_winActive) modifiers.add(0x5b);
 
+    if (_isTargetRemote) {
+      if (modifiers.isNotEmpty) {
+        widget.service.sendShortcut(modifiers, vkCode);
+      } else {
+        widget.service.keyTap(vkCode);
+      }
+    } else {
+      // Inyección local en la propia tablet ("sobre sí mismo")
+      final vd = AndroidVirtualDisplayService();
+      if (modifiers.isNotEmpty) {
+        for (final m in modifiers) {
+          vd.injectVirtualKey(m, scanCode: 0, keyUp: false);
+        }
+        vd.injectVirtualKey(vkCode, scanCode: 0, keyUp: false);
+        for (final m in modifiers.reversed) {
+          vd.injectVirtualKey(m, scanCode: 0, keyUp: true);
+        }
+      } else {
+        vd.injectVirtualKey(vkCode, scanCode: 0, keyUp: false);
+      }
+    }
+
     if (modifiers.isNotEmpty) {
-      widget.service.sendShortcut(modifiers, vkCode);
-      // Desactivar modificadores tras el atajo
       setState(() {
         _ctrlActive = false;
         _altActive = false;
         _shiftActive = false;
         _winActive = false;
       });
-    } else {
-      widget.service.keyTap(vkCode);
     }
   }
 
@@ -60,14 +106,13 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
     Color? color,
     Color? textColor,
   }) {
-    final isConnected = widget.service.isConnected;
     return Expanded(
       flex: flex,
       child: Padding(
         padding: const EdgeInsets.all(2.5),
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: isConnected ? () => _tapKey(vkCode) : null,
+          onTap: () => _tapKey(vkCode),
           child: Container(
             height: 42,
             decoration: BoxDecoration(
@@ -81,8 +126,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color:
-                    isConnected ? (textColor ?? Colors.white) : Colors.white24,
+                color: textColor ?? Colors.white,
               ),
             ),
           ),
@@ -92,13 +136,12 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
   }
 
   Widget _modifierBtn(String label, bool active, VoidCallback onToggle) {
-    final isConnected = widget.service.isConnected;
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.all(2.5),
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: isConnected ? onToggle : null,
+          onTap: onToggle,
           child: Container(
             height: 42,
             decoration: BoxDecoration(
@@ -140,17 +183,70 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // Selector de Destino (PC Director vs Tablet Local "sobre sí mismo")
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    _isTargetRemote
+                        ? Icons.desktop_windows_rounded
+                        : Icons.tablet_android_rounded,
+                    size: 16,
+                    color: _isTargetRemote
+                        ? AppTheme.primaryAccent
+                        : AppTheme.secondary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _isTargetRemote
+                        ? 'Destino: PC Director (Remoto)'
+                        : 'Destino: Tablet Android (Local / sobre sí mismo)',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _isTargetRemote
+                          ? AppTheme.primaryAccent
+                          : AppTheme.secondary,
+                    ),
+                  ),
+                ],
+              ),
+              if (isConnected)
+                TextButton.icon(
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                  label: Text(_isTargetRemote ? 'Cambiar a Local' : 'Cambiar a PC'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: Colors.white70,
+                    textStyle: const TextStyle(fontSize: 11),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _target = _target == KeyboardTarget.remote
+                          ? KeyboardTarget.local
+                          : KeyboardTarget.remote;
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
           // Campo de texto para envío directo
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _textController,
-                  enabled: isConnected,
-                  decoration: const InputDecoration(
-                    hintText: 'Escribe texto para enviar al equipo remoto…',
+                  enabled: true,
+                  decoration: InputDecoration(
+                    hintText: _isTargetRemote
+                        ? 'Texto a enviar al PC Director…'
+                        : 'Texto a inyectar en la tablet…',
                     isDense: true,
-                    prefixIcon: Icon(Icons.keyboard_rounded, size: 20),
+                    prefixIcon: const Icon(Icons.keyboard_rounded, size: 20),
                   ),
                   onSubmitted: (_) => _sendText(),
                 ),
@@ -158,7 +254,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
               const SizedBox(width: 8),
               IconButton.filled(
                 icon: const Icon(Icons.send_rounded),
-                onPressed: isConnected ? _sendText : null,
+                onPressed: _sendText,
               ),
             ],
           ),
@@ -175,7 +271,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
                   padding: const EdgeInsets.symmetric(horizontal: 2),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(6),
-                    onTap: isConnected ? () => _tapKey(vk) : null,
+                    onTap: () => _tapKey(vk),
                     child: Container(
                       width: 44,
                       height: 34,

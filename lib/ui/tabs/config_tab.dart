@@ -258,6 +258,56 @@ class _ConfigTabState extends State<ConfigTab> {
           ),
         ),
 
+        const SizedBox(height: 16),
+
+        // El receptor está desactivado por defecto: anunciar la tablet sin
+        // quererla permite que Input Director transfiera el foco al cruzar un
+        // borde del monitor del Director.
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: AppTheme.glassCard(
+            color: widget.service.receiverMode
+                ? AppTheme.warning.withValues(alpha: 0.08)
+                : const Color(0xFF161922),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.phonelink_lock_rounded,
+                color: widget.service.receiverMode
+                    ? AppTheme.warning
+                    : Colors.white54,
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Permitir control del PC hacia Android',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      'Desactivado por seguridad. Actívalo solo si deseas que el cursor y teclado del Director pasen a esta tablet.',
+                      style: TextStyle(fontSize: 11, color: Colors.white60),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: widget.service.receiverMode,
+                onChanged: kIsWeb
+                    ? null
+                    : (enabled) async {
+                        _saveSettings();
+                        await widget.service.setReceiverMode(enabled);
+                      },
+              ),
+            ],
+          ),
+        ),
+
         const SizedBox(height: 20),
 
         // 2. Control de Ratón y Touchpad
@@ -297,8 +347,7 @@ class _ConfigTabState extends State<ConfigTab> {
                 min: 0.5,
                 max: 4.0,
                 divisions: 35,
-                label:
-                    '${widget.service.mouseSensitivity.toStringAsFixed(1)}x',
+                label: '${widget.service.mouseSensitivity.toStringAsFixed(1)}x',
                 onChanged: (val) =>
                     widget.service.updateSettings(mouseSensitivity: val),
               ),

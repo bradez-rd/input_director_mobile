@@ -15,7 +15,10 @@ void main() {
     // Switch to Config tab
     await tester.tap(find.text('Config'));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Sensibilidad de Cursor y Rueda'), findsOneWidget);
+    expect(
+      find.text('Permitir control del PC hacia Android'),
+      findsOneWidget,
+    );
 
     // Switch to Logs tab
     await tester.tap(find.text('Logs'));

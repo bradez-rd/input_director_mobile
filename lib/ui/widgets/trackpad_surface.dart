@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/android_virtual_display_service.dart';
 import '../../services/input_director_service.dart';
 import '../../theme/app_theme.dart';
 
@@ -16,16 +17,55 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
   int _pointerCount = 0;
 
   void _onPanUpdate(DragUpdateDetails details) {
-    if (!widget.service.isConnected) return;
-    if (_pointerCount >= 2) {
-      // Dos dedos: desplazamiento (scroll vertical)
-      final dy = details.delta.dy;
-      if (dy.abs() > 0.5) {
-        widget.service.mouseScroll((dy * -12).round());
+    if (widget.service.isConnected) {
+      if (_pointerCount >= 2) {
+        // Dos dedos: desplazamiento (scroll vertical)
+        final dy = details.delta.dy;
+        if (dy.abs() > 0.5) {
+          widget.service.mouseScroll((dy * -12).round());
+        }
+      } else {
+        // Un dedo: movimiento de cursor
+        widget.service.queueMouseMove(details.delta);
       }
     } else {
-      // Un dedo: movimiento de cursor
-      widget.service.queueMouseMove(details.delta);
+      // Modo local en la propia tablet ("sobre sí mismo")
+      if (_pointerCount >= 2) {
+        final dy = details.delta.dy;
+        if (dy.abs() > 0.5) {
+          AndroidVirtualDisplayService().mouseScroll(0, dy * -10);
+        }
+      } else {
+        AndroidVirtualDisplayService().updateMousePosition(
+          details.delta.dx,
+          details.delta.dy,
+          sensitivity: widget.service.mouseSensitivity,
+        );
+      }
+    }
+  }
+
+  void _onTap() {
+    if (widget.service.isConnected) {
+      widget.service.mouseClick('left');
+    } else {
+      AndroidVirtualDisplayService().mouseClick(isRightClick: false);
+    }
+  }
+
+  void _onDoubleTap() {
+    if (widget.service.isConnected) {
+      widget.service.mouseClick('left', count: 2);
+    } else {
+      AndroidVirtualDisplayService().mouseDoubleClick();
+    }
+  }
+
+  void _onLongPress() {
+    if (widget.service.isConnected) {
+      widget.service.mouseClick('right');
+    } else {
+      AndroidVirtualDisplayService().mouseClick(isRightClick: true);
     }
   }
 
@@ -44,14 +84,10 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
             onPointerCancel: (_) => setState(() => _pointerCount = 0),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onPanUpdate: isConnected ? _onPanUpdate : null,
-              onTap:
-                  isConnected ? () => widget.service.mouseClick('left') : null,
-              onDoubleTap: isConnected
-                  ? () => widget.service.mouseClick('left', count: 2)
-                  : null,
-              onLongPress:
-                  isConnected ? () => widget.service.mouseClick('right') : null,
+              onPanUpdate: _onPanUpdate,
+              onTap: _onTap,
+              onDoubleTap: _onDoubleTap,
+              onLongPress: _onLongPress,
               child: Container(
                 margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 decoration: BoxDecoration(
@@ -67,7 +103,7 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                   border: Border.all(
                     color: isConnected
                         ? AppTheme.primary.withValues(alpha: 0.3)
-                        : AppTheme.border,
+                        : AppTheme.secondary.withValues(alpha: 0.3),
                     width: 1.5,
                   ),
                   boxShadow: [
@@ -94,22 +130,31 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                           Icon(
                             isConnected
                                 ? Icons.touch_app_rounded
-                                : Icons.phonelink_off_rounded,
+                                : Icons.tablet_android_rounded,
                             size: 48,
                             color: isConnected
                                 ? AppTheme.primary.withValues(alpha: 0.35)
-                                : Colors.white24,
+                                : AppTheme.secondary.withValues(alpha: 0.35),
                           ),
                           const SizedBox(height: 12),
                           Text(
                             isConnected
-                                ? 'Desliza para mover · Toque: Clic izquierdo\nDos dedos: Desplazar rueda · Mantén: Clic derecho'
-                                : 'Conecta con el Director para activar el trackpad',
+                                ? 'Trackpad Activo · PC Director'
+                                : 'Trackpad Local · Tablet Android ("sobre sí mismo")',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white70,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '1 toque: Clic · 2 toques: Doble clic\n'
+                            'Pulsación larga: Menú contextual · 2 dedos: Scroll',
                             textAlign: TextAlign.center,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 12,
-                              color:
-                                  isConnected ? Colors.white54 : Colors.white30,
+                              color: Colors.white54,
                               height: 1.5,
                             ),
                           ),
@@ -124,10 +169,15 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                       width: 44,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onVerticalDragUpdate: isConnected
-                            ? (d) => widget.service
-                                .mouseScroll((d.delta.dy * -15).round())
-                            : null,
+                        onVerticalDragUpdate: (d) {
+                          if (isConnected) {
+                            widget.service
+                                .mouseScroll((d.delta.dy * -15).round());
+                          } else {
+                            AndroidVirtualDisplayService()
+                                .mouseScroll(0, d.delta.dy * -12);
+                          }
+                        },
                         child: Container(
                           decoration: BoxDecoration(
                             border: const Border(
@@ -175,9 +225,7 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                       side: const BorderSide(color: AppTheme.border),
                     ),
                   ),
-                  onPressed: isConnected
-                      ? () => widget.service.mouseClick('left')
-                      : null,
+                  onPressed: _onTap,
                 ),
               ),
               const SizedBox(width: 8),
@@ -195,9 +243,13 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                       side: const BorderSide(color: AppTheme.border),
                     ),
                   ),
-                  onPressed: isConnected
-                      ? () => widget.service.mouseClick('middle')
-                      : null,
+                  onPressed: () {
+                    if (isConnected) {
+                      widget.service.mouseClick('middle');
+                    } else {
+                      AndroidVirtualDisplayService().mouseScroll(0, -60);
+                    }
+                  },
                   child: const Icon(Icons.adjust_rounded, size: 20),
                 ),
               ),
@@ -218,9 +270,7 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                       side: const BorderSide(color: AppTheme.border),
                     ),
                   ),
-                  onPressed: isConnected
-                      ? () => widget.service.mouseClick('right')
-                      : null,
+                  onPressed: _onLongPress,
                 ),
               ),
             ],

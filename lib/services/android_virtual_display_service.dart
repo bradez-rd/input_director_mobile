@@ -3,6 +3,12 @@ import 'package:flutter/services.dart';
 
 import '../models/android_display_info.dart';
 
+class EdgeTransitionEvent {
+  final int edge;
+  final double positionFraction;
+  const EdgeTransitionEvent({required this.edge, required this.positionFraction});
+}
+
 class AndroidVirtualDisplayService {
   static const MethodChannel _channel =
       MethodChannel('com.inputdirector.mobile/virtual_display');
@@ -12,7 +18,23 @@ class AndroidVirtualDisplayService {
 
   factory AndroidVirtualDisplayService() => _instance;
 
-  AndroidVirtualDisplayService._internal();
+  final _edgeTransitionController = StreamController<EdgeTransitionEvent>.broadcast();
+  Stream<EdgeTransitionEvent> get edgeTransitionStream =>
+      _edgeTransitionController.stream;
+
+  AndroidVirtualDisplayService._internal() {
+    _channel.setMethodCallHandler(_handleMethodCall);
+  }
+
+  Future<dynamic> _handleMethodCall(MethodCall call) async {
+    if (call.method == 'onEdgeTransition') {
+      final args = call.arguments as Map?;
+      final edge = (args?['edge'] as num?)?.toInt() ?? 1;
+      final pos = (args?['position'] as num?)?.toDouble() ?? 0.5;
+      _edgeTransitionController
+          .add(EdgeTransitionEvent(edge: edge, positionFraction: pos));
+    }
+  }
 
   AndroidDisplayInfo? _cachedDisplayInfo;
   AndroidDisplayInfo? get cachedDisplayInfo => _cachedDisplayInfo;
@@ -112,6 +134,22 @@ class AndroidVirtualDisplayService {
     }
   }
 
+  Future<bool> getReceiverMode() async {
+    try {
+      final enabled = await _channel.invokeMethod<bool>('getReceiverMode');
+      return enabled ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setReceiverMode(bool enabled) async {
+    try {
+      await _channel
+          .invokeMethod<bool>('setReceiverMode', {'enabled': enabled});
+    } catch (_) {}
+  }
+
   /// 4. Movimiento y Clics del Mouse Virtual
   Future<void> updateMousePosition(double dx, double dy,
       {double sensitivity = 1.0}) async {
@@ -161,6 +199,26 @@ class AndroidVirtualDisplayService {
     try {
       final res = await _channel.invokeMethod<bool>('injectText', {
         'text': text,
+      });
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Entrega una tecla recibida desde Input Director a Android. En equipos
+  /// rooteados utiliza `input keyevent`; para caracteres normales conserva un
+  /// fallback de accesibilidad dentro del servicio nativo.
+  Future<bool> injectVirtualKey(
+    int virtualKey, {
+    required int scanCode,
+    required bool keyUp,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('injectVirtualKey', {
+        'virtualKey': virtualKey,
+        'scanCode': scanCode,
+        'keyUp': keyUp,
       });
       return res ?? false;
     } catch (_) {

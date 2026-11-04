@@ -71,14 +71,23 @@ if errorlevel 1 (
 echo [OK] Instalacion completada exitosamente.
 echo(
 
+echo [4b/6] Restaurando el servicio de Accesibilidad para entrada remota...
+ssh admin "su -c 'cmd -w settings put secure accessibility_enabled 0 && cmd -w settings put secure enabled_accessibility_services com.inputdirector.mobile/com.inputdirector.mobile.AndroidInputAccessibilityService && cmd -w settings put secure accessibility_enabled 1'"
+if errorlevel 1 (
+    echo [ERROR] No se pudo restaurar el servicio de Accesibilidad.
+    goto error
+)
+echo [OK] Accesibilidad restaurada para clics, scroll y teclado.
+echo(
+
 echo [5/6] Verificando paquete instalado y limpiando temporales...
 ssh admin "su -c '/system/bin/pm path com.inputdirector.mobile && dumpsys package com.inputdirector.mobile'" | findstr /R "package: versionCode versionName lastUpdateTime"
 ssh admin "rm -rf ~/tmp_install && su -c 'rm -rf /data/local/tmp/app_install_id'"
 echo [OK] Archivos temporales eliminados correctamente.
 echo(
 
-echo [6/6] Iniciando Input Director Mobile en la tableta...
-ssh admin "su -c 'am start -n com.inputdirector.mobile/.MainActivity'"
+echo [6/6] Reiniciando Input Director Mobile en la tableta...
+ssh admin "su -c 'am force-stop com.inputdirector.mobile && am start -n com.inputdirector.mobile/.MainActivity'"
 echo(
 echo =====================================================================
 echo    PROCESO FINALIZADO CON EXITO

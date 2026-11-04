@@ -108,9 +108,6 @@ class _VirtualScreenTabState extends State<VirtualScreenTab> {
         const SizedBox(height: 16),
 
         // 2. Control de Superposición (Overlay) y Permiso
-        _buildOverlayCard(),
-        const SizedBox(height: 16),
-
         // 3. Servicio de Accesibilidad (Inyección Real)
         _buildAccessibilityCard(),
         const SizedBox(height: 16),
@@ -177,6 +174,9 @@ class _VirtualScreenTabState extends State<VirtualScreenTab> {
     );
   }
 
+  // Kept only as dormant permission setup code for existing installs; it is
+  // intentionally not reachable from the UI. The cursor now starts with focus.
+  // ignore: unused_element
   Widget _buildOverlayCard() {
     return Container(
       padding: const EdgeInsets.all(16),

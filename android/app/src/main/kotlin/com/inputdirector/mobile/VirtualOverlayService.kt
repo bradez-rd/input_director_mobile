@@ -15,14 +15,14 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
 
 class VirtualOverlayService : Service() {
+
+    interface EdgeTransitionListener {
+        fun onEdgeTransition(edge: Int, positionFraction: Float)
+    }
 
     companion object {
         const val CHANNEL_ID = "virtual_mouse_overlay_channel"
@@ -31,11 +31,24 @@ class VirtualOverlayService : Service() {
         var instance: VirtualOverlayService? = null
             private set
 
+        var edgeTransitionListener: EdgeTransitionListener? = null
+
         val isRunning: Boolean
             get() = instance != null
 
+        private var pendingMoveX = 0f
+        private var pendingMoveY = 0f
+
         fun updatePosition(dx: Float, dy: Float, sensitivity: Float = 1.0f) {
-            instance?.movePointer(dx * sensitivity, dy * sensitivity)
+            val moveX = dx * sensitivity
+            val moveY = dy * sensitivity
+            val service = instance
+            if (service == null) {
+                pendingMoveX += moveX
+                pendingMoveY += moveY
+            } else {
+                service.movePointer(moveX, moveY)
+            }
         }
 
         fun setAbsolutePosition(x: Float, y: Float) {
@@ -53,16 +66,22 @@ class VirtualOverlayService : Service() {
         fun performScroll(deltaX: Float, deltaY: Float) {
             instance?.triggerScroll(deltaX, deltaY)
         }
+
+        fun showCursor() {
+            instance?.ensureCursorVisible()
+        }
     }
 
     private lateinit var windowManager: WindowManager
     private var cursorView: VirtualCursorView? = null
-    private var floatingPillView: LinearLayout? = null
 
     private var pointerX = 300f
     private var pointerY = 500f
-    private var screenWidth = 1080
-    private var screenHeight = 2400
+    private var screenWidth = 1200
+    private var screenHeight = 2000
+
+    private var lastEdgeTransitionTime = 0L
+    private var isCursorHiddenForTransition = false
 
     private val cursorParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -80,6 +99,7 @@ class VirtualOverlayService : Service() {
         gravity = Gravity.TOP or Gravity.START
         x = pointerX.toInt()
         y = pointerY.toInt()
+        alpha = 0.79f // Mantener por debajo de 0.80 para Android 12 untrusted touch filter
     }
 
     override fun onCreate() {
@@ -87,9 +107,7 @@ class VirtualOverlayService : Service() {
         instance = this
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-        val displayMetrics = resources.displayMetrics
-        screenWidth = displayMetrics.widthPixels
-        screenHeight = displayMetrics.heightPixels
+        updateScreenDimensions()
         pointerX = (screenWidth / 2).toFloat()
         pointerY = (screenHeight / 2).toFloat()
 
@@ -97,7 +115,17 @@ class VirtualOverlayService : Service() {
         startForeground(NOTIFICATION_ID, buildForegroundNotification())
 
         setupVirtualCursor()
-        setupFloatingControlPill()
+        if (pendingMoveX != 0f || pendingMoveY != 0f) {
+            movePointer(pendingMoveX, pendingMoveY)
+            pendingMoveX = 0f
+            pendingMoveY = 0f
+        }
+    }
+
+    private fun updateScreenDimensions() {
+        val displayMetrics = resources.displayMetrics
+        screenWidth = displayMetrics.widthPixels
+        screenHeight = displayMetrics.heightPixels
     }
 
     private fun createNotificationChannel() {
@@ -107,7 +135,7 @@ class VirtualOverlayService : Service() {
                 "Control Flotante y Mouse Virtual",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Mantiene activo el cursor y panel de control flotante sobre aplicaciones externas."
+                description = "Mantiene activo el cursor interactivo en pantalla."
             }
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(channel)
@@ -129,8 +157,8 @@ class VirtualOverlayService : Service() {
         }
 
         return builder
-            .setContentTitle("Input Director: Mouse Virtual Activo")
-            .setContentText("Superposición y cursor interactivo en pantalla")
+            .setContentTitle("Input Director: Mouse Virtual")
+            .setContentText("Cursor interactivo activo")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -146,122 +174,44 @@ class VirtualOverlayService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun setupFloatingControlPill() {
-        floatingPillView = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#E6121722"))
-            setPadding(16, 10, 16, 10)
-            gravity = Gravity.CENTER_VERTICAL
-            elevation = 12f
+    fun ensureCursorVisible() {
+        isCursorHiddenForTransition = false
+        cursorView?.post {
+            cursorView?.visibility = View.VISIBLE
         }
-
-        val title = TextView(this).apply {
-            text = "ID Mouse"
-            setTextColor(Color.parseColor("#58A6FF"))
-            textSize = 12f
-            setPadding(0, 0, 14, 0)
-        }
-        floatingPillView?.addView(title)
-
-        // Botón Clic Izquierdo Flotante
-        val leftClickBtn = Button(this).apply {
-            text = "Clic"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#21262D"))
-            setOnClickListener { triggerClick(false) }
-        }
-        floatingPillView?.addView(leftClickBtn)
-
-        // Botón Clic Derecho
-        val rightClickBtn = Button(this).apply {
-            text = "Menú"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#21262D"))
-            setOnClickListener { triggerClick(true) }
-        }
-        floatingPillView?.addView(rightClickBtn)
-
-        // Botón Centrar
-        val centerBtn = Button(this).apply {
-            text = "Centrar"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#21262D"))
-            setOnClickListener {
-                setPointer((screenWidth / 2).toFloat(), (screenHeight / 2).toFloat())
-            }
-        }
-        floatingPillView?.addView(centerBtn)
-
-        // Botón Cerrar
-        val closeBtn = Button(this).apply {
-            text = "✕"
-            textSize = 12f
-            setTextColor(Color.parseColor("#F85149"))
-            setBackgroundColor(Color.parseColor("#21262D"))
-            setOnClickListener { stopSelf() }
-        }
-        floatingPillView?.addView(closeBtn)
-
-        val pillParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 80
-            y = 120
-        }
-
-        // Permitir arrastrar el panel flotante
-        floatingPillView?.setOnTouchListener(object : View.OnTouchListener {
-            private var initialX = 0
-            private var initialY = 0
-            private var initialTouchX = 0f
-            private var initialTouchY = 0f
-
-            override fun onTouch(v: View?, event: MotionEvent?): Boolean {
-                when (event?.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = pillParams.x
-                        initialY = pillParams.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        return false // Permitir que los botones internos reciban clics
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - initialTouchX).toInt()
-                        val dy = (event.rawY - initialTouchY).toInt()
-                        if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
-                            pillParams.x = initialX + dx
-                            pillParams.y = initialY + dy
-                            try {
-                                windowManager.updateViewLayout(floatingPillView, pillParams)
-                            } catch (_: Exception) {}
-                            return true
-                        }
-                    }
-                }
-                return false
-            }
-        })
-
-        try {
-            windowManager.addView(floatingPillView, pillParams)
-        } catch (_: Exception) {}
     }
 
     fun movePointer(dx: Float, dy: Float) {
-        pointerX = (pointerX + dx).coerceIn(0f, screenWidth.toFloat())
-        pointerY = (pointerY + dy).coerceIn(0f, screenHeight.toFloat())
+        if (isCursorHiddenForTransition) {
+            isCursorHiddenForTransition = false
+            cursorView?.post {
+                cursorView?.visibility = View.VISIBLE
+            }
+        }
+
+        updateScreenDimensions()
+
+        val targetX = pointerX + dx
+        val targetY = pointerY + dy
+
+        // Detección precisa de Transición por Bordes (Screen Edge Transitions)
+        // Edge: 1 = Izquierda, 2 = Derecha, 4 = Arriba, 8 = Abajo
+        if ((targetX <= 0f || pointerX <= 2f) && dx < 0f) {
+            triggerEdgeTransition(1, (pointerY / screenHeight).coerceIn(0f, 1f))
+            return
+        } else if ((targetX >= screenWidth.toFloat() || pointerX >= screenWidth - 2f) && dx > 0f) {
+            triggerEdgeTransition(2, (pointerY / screenHeight).coerceIn(0f, 1f))
+            return
+        } else if ((targetY <= 0f || pointerY <= 2f) && dy < 0f) {
+            triggerEdgeTransition(4, (pointerX / screenWidth).coerceIn(0f, 1f))
+            return
+        } else if ((targetY >= screenHeight.toFloat() || pointerY >= screenHeight - 2f) && dy > 0f) {
+            triggerEdgeTransition(8, (pointerX / screenWidth).coerceIn(0f, 1f))
+            return
+        }
+
+        pointerX = targetX.coerceIn(0f, screenWidth.toFloat())
+        pointerY = targetY.coerceIn(0f, screenHeight.toFloat())
 
         cursorParams.x = pointerX.toInt()
         cursorParams.y = pointerY.toInt()
@@ -269,13 +219,39 @@ class VirtualOverlayService : Service() {
         cursorView?.post {
             try {
                 if (cursorView?.isAttachedToWindow == true) {
+                    if (cursorView?.visibility != View.VISIBLE) {
+                        cursorView?.visibility = View.VISIBLE
+                    }
                     windowManager.updateViewLayout(cursorView, cursorParams)
                 }
             } catch (_: Exception) {}
         }
     }
 
+    private fun triggerEdgeTransition(edge: Int, positionFraction: Float) {
+        lastEdgeTransitionTime = System.currentTimeMillis()
+        isCursorHiddenForTransition = true
+
+        // Reubicar cursor en el centro para evitar que quede atrapado en el borde al reingresar
+        pointerX = (screenWidth / 2).toFloat()
+        pointerY = (screenHeight / 2).toFloat()
+        cursorParams.x = pointerX.toInt()
+        cursorParams.y = pointerY.toInt()
+
+        cursorView?.post {
+            cursorView?.visibility = View.GONE
+        }
+
+        // Emisión nativa inmediata por UDP en Kotlin hacia el Director (<= 1 ms)
+        DirectUdpTransitionSender.sendEdgeTransition(edge, positionFraction)
+
+        // Notificación al listener de Flutter si la Activity está en primer plano
+        edgeTransitionListener?.onEdgeTransition(edge, positionFraction)
+    }
+
     fun setPointer(x: Float, y: Float) {
+        ensureCursorVisible()
+        updateScreenDimensions()
         pointerX = x.coerceIn(0f, screenWidth.toFloat())
         pointerY = y.coerceIn(0f, screenHeight.toFloat())
 
@@ -292,28 +268,48 @@ class VirtualOverlayService : Service() {
     }
 
     fun triggerClick(isRightClick: Boolean) {
-        val service = AndroidInputAccessibilityService.instance
-        if (service != null) {
+        cursorView?.animateClick()
+
+        // 1. Inyección instantánea mediante Root Shell (prioritaria, <5ms)
+        if (RootInputManager.isAvailable) {
             if (isRightClick) {
-                service.longPressAt(pointerX, pointerY)
+                RootInputManager.longPress(pointerX, pointerY)
             } else {
-                service.clickAt(pointerX, pointerY)
+                RootInputManager.tap(pointerX, pointerY)
             }
-            cursorView?.animateClick()
+            return
+        }
+
+        // 2. Respaldo por Accesibilidad si el dispositivo no tuviese root activo
+        val service = AndroidInputAccessibilityService.instance
+        if (isRightClick) {
+            service?.longPressAt(pointerX, pointerY)
+        } else {
+            service?.clickAt(pointerX, pointerY)
         }
     }
 
     fun triggerDoubleClick() {
-        val service = AndroidInputAccessibilityService.instance
-        if (service != null) {
-            service.doubleClickAt(pointerX, pointerY)
-            cursorView?.animateClick()
+        cursorView?.animateClick()
+
+        if (RootInputManager.isAvailable) {
+            RootInputManager.doubleTap(pointerX, pointerY)
+            return
         }
+
+        AndroidInputAccessibilityService.instance?.doubleClickAt(pointerX, pointerY)
     }
 
     fun triggerScroll(deltaX: Float, deltaY: Float) {
-        val service = AndroidInputAccessibilityService.instance
-        service?.scroll(pointerX, pointerY, deltaX, deltaY)
+        val endX = (pointerX + deltaX).coerceIn(0f, screenWidth.toFloat())
+        val endY = (pointerY + deltaY).coerceIn(0f, screenHeight.toFloat())
+
+        if (RootInputManager.isAvailable) {
+            RootInputManager.swipe(pointerX, pointerY, endX, endY, 180)
+            return
+        }
+
+        AndroidInputAccessibilityService.instance?.scroll(pointerX, pointerY, deltaX, deltaY)
     }
 
     override fun onDestroy() {
@@ -321,13 +317,9 @@ class VirtualOverlayService : Service() {
             if (cursorView != null && cursorView?.isAttachedToWindow == true) {
                 windowManager.removeView(cursorView)
             }
-            if (floatingPillView != null && floatingPillView?.isAttachedToWindow == true) {
-                windowManager.removeView(floatingPillView)
-            }
         } catch (_: Exception) {}
 
         cursorView = null
-        floatingPillView = null
         instance = null
         super.onDestroy()
     }

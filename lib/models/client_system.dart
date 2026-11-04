@@ -8,6 +8,7 @@ class ClientSystem {
   final bool isDirector;
   final bool isOnline;
   final bool isSkipped;
+  final int selfMonitorIndex;
 
   const ClientSystem({
     required this.host,
@@ -19,6 +20,7 @@ class ClientSystem {
     this.isDirector = false,
     this.isOnline = true,
     this.isSkipped = false,
+    this.selfMonitorIndex = -1,
   });
 
   int get width => (right - left).abs();
@@ -34,6 +36,7 @@ class ClientSystem {
     bool? isDirector,
     bool? isOnline,
     bool? isSkipped,
+    int? selfMonitorIndex,
   }) {
     return ClientSystem(
       host: host ?? this.host,
@@ -45,6 +48,7 @@ class ClientSystem {
       isDirector: isDirector ?? this.isDirector,
       isOnline: isOnline ?? this.isOnline,
       isSkipped: isSkipped ?? this.isSkipped,
+      selfMonitorIndex: selfMonitorIndex ?? this.selfMonitorIndex,
     );
   }
 
@@ -59,6 +63,7 @@ class ClientSystem {
       isDirector: json['isDirector'] as bool? ?? false,
       isOnline: json['isOnline'] as bool? ?? true,
       isSkipped: json['isSkipped'] as bool? ?? false,
+      selfMonitorIndex: json['selfMonitorIndex'] as int? ?? -1,
     );
   }
 
@@ -72,5 +77,6 @@ class ClientSystem {
         'isDirector': isDirector,
         'isOnline': isOnline,
         'isSkipped': isSkipped,
+        'selfMonitorIndex': selfMonitorIndex,
       };
 }
