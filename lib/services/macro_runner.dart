@@ -127,7 +127,7 @@ class MacroRunner {
           service.key(vk, true);
           heldKeys.add(vk);
         } else {
-          service.sendText(keyName);
+          await service.sendText(keyName);
         }
         await Future<void>.delayed(const Duration(milliseconds: 12));
         continue;
@@ -149,7 +149,7 @@ class MacroRunner {
       if (vk != null) {
         service.keyTap(vk);
       } else {
-        service.sendText(token);
+        await service.sendText(token);
       }
       await Future<void>.delayed(const Duration(milliseconds: 15));
     }

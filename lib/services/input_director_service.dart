@@ -262,7 +262,7 @@ class InputDirectorService extends ChangeNotifier {
     }
   }
 
-  void sendText(String text) => _native.sendText(text);
+  Future<void> sendText(String text) => _native.sendText(text);
 
   Future<List<String>> inspectLocalNetwork() => _native.inspectLocalNetwork();
 

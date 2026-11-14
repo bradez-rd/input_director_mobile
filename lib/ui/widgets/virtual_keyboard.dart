@@ -26,21 +26,39 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
   @override
   void initState() {
     super.initState();
-    _target = widget.service.isConnected
-        ? KeyboardTarget.remote
-        : KeyboardTarget.local;
+    _updateTarget();
+    widget.service.addListener(_onServiceChanged);
   }
 
-  @override
-  void didUpdateWidget(covariant VirtualKeyboard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!widget.service.isConnected && _target == KeyboardTarget.remote) {
+  void _onServiceChanged() {
+    if (mounted) {
+      setState(() {
+        _updateTarget();
+      });
+    }
+  }
+
+  void _updateTarget() {
+    if (widget.service.isConnected && _target == KeyboardTarget.local) {
+      _target = KeyboardTarget.remote;
+    } else if (!widget.service.isConnected && _target == KeyboardTarget.remote) {
       _target = KeyboardTarget.local;
     }
   }
 
   @override
+  void didUpdateWidget(covariant VirtualKeyboard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service != widget.service) {
+      oldWidget.service.removeListener(_onServiceChanged);
+      widget.service.addListener(_onServiceChanged);
+    }
+    _updateTarget();
+  }
+
+  @override
   void dispose() {
+    widget.service.removeListener(_onServiceChanged);
     _textController.dispose();
     super.dispose();
   }
@@ -241,6 +259,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
                 child: TextField(
                   controller: _textController,
                   enabled: true,
+                  textInputAction: TextInputAction.send,
                   decoration: InputDecoration(
                     hintText: _isTargetRemote
                         ? 'Texto a enviar al PC Director…'
@@ -254,6 +273,7 @@ class _VirtualKeyboardState extends State<VirtualKeyboard> {
               const SizedBox(width: 8),
               IconButton.filled(
                 icon: const Icon(Icons.send_rounded),
+                tooltip: _isTargetRemote ? 'Enviar al PC' : 'Inyectar en Tablet',
                 onPressed: _sendText,
               ),
             ],

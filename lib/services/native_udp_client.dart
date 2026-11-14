@@ -809,10 +809,136 @@ class NativeUdpClient {
     key(virtualKey, down: false);
   }
 
-  void sendText(String text) {
+  /// Mapea un caracter Unicode a su Virtual Key (VK) de Windows y si requiere Shift.
+  static ({int vk, bool shift})? _charToVk(int rune) {
+    // Letras minúsculas 'a'..'z' -> VK 0x41 .. 0x5A (sin Shift)
+    if (rune >= 97 && rune <= 122) {
+      return (vk: rune - 32, shift: false);
+    }
+    // Letras mayúsculas 'A'..'Z' -> VK 0x41 .. 0x5A (con Shift)
+    if (rune >= 65 && rune <= 90) {
+      return (vk: rune, shift: true);
+    }
+    // Números '0'..'9' -> VK 0x30 .. 0x39 (sin Shift)
+    if (rune >= 48 && rune <= 57) {
+      return (vk: rune, shift: false);
+    }
+
+    switch (rune) {
+      case 0x20: // Espacio
+        return (vk: 0x20, shift: false);
+      case 0x0A: // '\n' (Enter)
+      case 0x0D: // '\r' (Enter)
+        return (vk: 0x0D, shift: false);
+      case 0x09: // '\t' (Tab)
+        return (vk: 0x09, shift: false);
+      case 0x08: // Backspace
+        return (vk: 0x08, shift: false);
+      case 0x1B: // Escape
+        return (vk: 0x1B, shift: false);
+
+      // Símbolos estándar sin Shift (layout estándar Windows)
+      case 0x2D: // '-'
+        return (vk: 0xBD, shift: false);
+      case 0x3D: // '='
+        return (vk: 0xBB, shift: false);
+      case 0x5B: // '['
+        return (vk: 0xDB, shift: false);
+      case 0x5D: // ']'
+        return (vk: 0xDD, shift: false);
+      case 0x5C: // '\'
+        return (vk: 0xDC, shift: false);
+      case 0x3B: // ';'
+        return (vk: 0xBA, shift: false);
+      case 0x27: // '\''
+        return (vk: 0xDE, shift: false);
+      case 0x2C: // ','
+        return (vk: 0xBC, shift: false);
+      case 0x2E: // '.'
+        return (vk: 0xBE, shift: false);
+      case 0x2F: // '/'
+        return (vk: 0xBF, shift: false);
+      case 0x60: // '`'
+        return (vk: 0xC0, shift: false);
+
+      // Símbolos con Shift
+      case 0x21: // '!'
+        return (vk: 0x31, shift: true);
+      case 0x40: // '@'
+        return (vk: 0x32, shift: true);
+      case 0x23: // '#'
+        return (vk: 0x33, shift: true);
+      case 0x24: // '$'
+        return (vk: 0x34, shift: true);
+      case 0x25: // '%'
+        return (vk: 0x35, shift: true);
+      case 0x5E: // '^'
+        return (vk: 0x36, shift: true);
+      case 0x26: // '&'
+        return (vk: 0x37, shift: true);
+      case 0x2A: // '*'
+        return (vk: 0x38, shift: true);
+      case 0x28: // '('
+        return (vk: 0x39, shift: true);
+      case 0x29: // ')'
+        return (vk: 0x30, shift: true);
+      case 0x5F: // '_'
+        return (vk: 0xBD, shift: true);
+      case 0x2B: // '+'
+        return (vk: 0xBB, shift: true);
+      case 0x7B: // '{'
+        return (vk: 0xDB, shift: true);
+      case 0x7D: // '}'
+        return (vk: 0xDD, shift: true);
+      case 0x7C: // '|'
+        return (vk: 0xDC, shift: true);
+      case 0x3A: // ':'
+        return (vk: 0xBA, shift: true);
+      case 0x22: // '"'
+        return (vk: 0xDE, shift: true);
+      case 0x3C: // '<'
+        return (vk: 0xBC, shift: true);
+      case 0x3E: // '>'
+        return (vk: 0xBE, shift: true);
+      case 0x3F: // '?'
+        return (vk: 0xBF, shift: true);
+      case 0x7E: // '~'
+        return (vk: 0xC0, shift: true);
+
+      default:
+        return null;
+    }
+  }
+
+  /// Transmite texto hacia el PC remoto.
+  /// Convierte los caracteres a secuencias Virtual Key (con Shift cuando sea necesario)
+  /// idénticas a las que emite el teclado físico e integrado, garantizando compatibilidad
+  /// con todas las aplicaciones de Windows. Aplica fallback a evento Unicode para
+  /// caracteres especiales fuera de la tabla ASCII.
+  Future<void> sendText(String text) async {
+    _log(NativeLogLevel.info, 'Enviando texto al PC remoto: "$text"');
     for (final rune in text.runes) {
-      _sendInput(_unicodeEvent(rune, keyUp: false));
-      _sendInput(_unicodeEvent(rune, keyUp: true));
+      final vkMapping = _charToVk(rune);
+      if (vkMapping != null) {
+        if (vkMapping.shift) {
+          key(0x10, down: true); // VK_SHIFT presionado
+          await Future<void>.delayed(const Duration(milliseconds: 6));
+        }
+        key(vkMapping.vk, down: true);
+        await Future<void>.delayed(const Duration(milliseconds: 8));
+        key(vkMapping.vk, down: false);
+        if (vkMapping.shift) {
+          await Future<void>.delayed(const Duration(milliseconds: 6));
+          key(0x10, down: false); // VK_SHIFT liberado
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 12));
+      } else {
+        // Fallback a inyección Unicode directa
+        _sendInput(_unicodeEvent(rune, keyUp: false));
+        await Future<void>.delayed(const Duration(milliseconds: 8));
+        _sendInput(_unicodeEvent(rune, keyUp: true));
+        await Future<void>.delayed(const Duration(milliseconds: 12));
+      }
     }
   }
 
@@ -842,7 +968,8 @@ class NativeUdpClient {
     bd.setUint16(4, virtualKey, Endian.little);
     bd.setUint16(6, 0, Endian.little);
     bd.setUint32(8, flags, Endian.little);
-    bd.setUint32(24, 0x80007e2b, Endian.little);
+    bd.setUint32(16, 0x80007e2b, Endian.little); // dwExtraInfo en offset 16 (InputDirector struct)
+    bd.setUint32(24, 0x80007e2b, Endian.little); // dwExtraInfo en offset 24 (compatibilidad 64-bit)
     return event;
   }
 
@@ -853,7 +980,8 @@ class NativeUdpClient {
     bd.setUint16(4, 0, Endian.little);
     bd.setUint16(6, rune & 0xffff, Endian.little);
     bd.setUint32(8, 0x0004 | (keyUp ? 0x0002 : 0), Endian.little);
-    bd.setUint32(24, 0x80007e2b, Endian.little);
+    bd.setUint32(16, 0x80007e2b, Endian.little); // dwExtraInfo en offset 16
+    bd.setUint32(24, 0x80007e2b, Endian.little); // dwExtraInfo en offset 24
     return event;
   }
 
