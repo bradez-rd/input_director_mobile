@@ -6,7 +6,7 @@ import 'ui/tabs/config_tab.dart';
 import 'ui/tabs/control_tab.dart';
 import 'ui/tabs/logs_tab.dart';
 import 'ui/tabs/macros_tab.dart';
-import 'ui/tabs/security_tab.dart';
+import 'ui/tabs/systems_tab.dart';
 import 'ui/tabs/virtual_screen_tab.dart';
 import 'ui/widgets/app_header.dart';
 
@@ -62,9 +62,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   Widget build(BuildContext context) {
     final tabs = [
       ControlTab(service: _service),
+      SystemsTab(service: _service),
       const VirtualScreenTab(),
       MacrosTab(service: _service),
-      SecurityTab(service: _service),
       LogsTab(service: _service),
       ConfigTab(service: _service),
     ];
@@ -72,7 +72,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     return Scaffold(
       appBar: AppHeader(
         service: _service,
-        onOpenNetworkSettings: () => setState(() => _currentIndex = 5),
+        onOpenNetworkSettings: () => setState(() => _currentIndex = 1),
         onOpenLogs: () => setState(() => _currentIndex = 4),
       ),
       body: IndexedStack(
@@ -90,6 +90,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             label: 'Control',
           ),
           NavigationDestination(
+            icon: Icon(Icons.devices_outlined),
+            selectedIcon: Icon(Icons.devices_rounded),
+            label: 'Sistemas',
+          ),
+          NavigationDestination(
             icon: Icon(Icons.screenshot_monitor_outlined),
             selectedIcon: Icon(Icons.screenshot_monitor_rounded),
             label: 'Pantalla',
@@ -98,11 +103,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             icon: Icon(Icons.code_outlined),
             selectedIcon: Icon(Icons.code_rounded),
             label: 'Macros',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.shield_outlined),
-            selectedIcon: Icon(Icons.shield_rounded),
-            label: 'Seguridad',
           ),
           NavigationDestination(
             icon: Icon(Icons.terminal_outlined),

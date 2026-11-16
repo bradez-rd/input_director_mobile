@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../services/android_virtual_display_service.dart';
 import '../../services/input_director_service.dart';
 import '../../theme/app_theme.dart';
 
@@ -17,7 +16,7 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
   int _pointerCount = 0;
 
   void _onPanUpdate(DragUpdateDetails details) {
-    if (widget.service.isConnected) {
+    if (widget.service.isRemotelyDirecting) {
       if (_pointerCount >= 2) {
         // Dos dedos: desplazamiento (scroll vertical)
         final dy = details.delta.dy;
@@ -25,53 +24,53 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
           widget.service.mouseScroll((dy * -12).round());
         }
       } else {
-        // Un dedo: movimiento de cursor
+        // Un dedo: movimiento de cursor remoto
         widget.service.queueMouseMove(details.delta);
-      }
-    } else {
-      // Modo local en la propia tablet ("sobre sí mismo")
-      if (_pointerCount >= 2) {
-        final dy = details.delta.dy;
-        if (dy.abs() > 0.5) {
-          AndroidVirtualDisplayService().mouseScroll(0, dy * -10);
-        }
-      } else {
-        AndroidVirtualDisplayService().updateMousePosition(
-          details.delta.dx,
-          details.delta.dy,
-          sensitivity: widget.service.mouseSensitivity,
-        );
       }
     }
   }
 
   void _onTap() {
-    if (widget.service.isConnected) {
+    if (widget.service.isRemotelyDirecting) {
       widget.service.mouseClick('left');
     } else {
-      AndroidVirtualDisplayService().mouseClick(isRightClick: false);
+      _showDisconnectedFeedback();
     }
   }
 
   void _onDoubleTap() {
-    if (widget.service.isConnected) {
+    if (widget.service.isRemotelyDirecting) {
       widget.service.mouseClick('left', count: 2);
     } else {
-      AndroidVirtualDisplayService().mouseDoubleClick();
+      _showDisconnectedFeedback();
     }
   }
 
   void _onLongPress() {
-    if (widget.service.isConnected) {
+    if (widget.service.isRemotelyDirecting) {
       widget.service.mouseClick('right');
     } else {
-      AndroidVirtualDisplayService().mouseClick(isRightClick: true);
+      _showDisconnectedFeedback();
     }
+  }
+
+  void _showDisconnectedFeedback() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Ningún equipo remoto seleccionado. Conecta o selecciona un equipo en Sistemas o Config.',
+        ),
+        duration: Duration(seconds: 2),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final isConnected = widget.service.isConnected;
+    final isDirecting = widget.service.isRemotelyDirecting;
 
     return Column(
       children: [
@@ -128,29 +127,31 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            isConnected
+                            isDirecting
                                 ? Icons.touch_app_rounded
-                                : Icons.tablet_android_rounded,
+                                : Icons.devices_other_rounded,
                             size: 48,
-                            color: isConnected
+                            color: isDirecting
                                 ? AppTheme.primary.withValues(alpha: 0.35)
-                                : AppTheme.secondary.withValues(alpha: 0.35),
+                                : Colors.white24,
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            isConnected
-                                ? 'Trackpad Activo · PC Director'
-                                : 'Trackpad Local · Tablet Android ("sobre sí mismo")',
-                            style: const TextStyle(
+                            isDirecting
+                                ? 'Controlando: ${widget.service.currentFocusDisplayName}'
+                                : 'Touchpad Inactivo · Sin equipo remoto seleccionado',
+                            style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
-                              color: Colors.white70,
+                              color: isDirecting ? Colors.white70 : Colors.white38,
                             ),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '1 toque: Clic · 2 toques: Doble clic\n'
-                            'Pulsación larga: Menú contextual · 2 dedos: Scroll',
+                            isDirecting
+                                ? '1 toque: Clic · 2 toques: Doble clic\n'
+                                  'Pulsación larga: Menú contextual · 2 dedos: Scroll'
+                                : 'Conecta un equipo para comenzar a controlar',
                             textAlign: TextAlign.center,
                             style: const TextStyle(
                               fontSize: 12,
@@ -170,12 +171,9 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onVerticalDragUpdate: (d) {
-                          if (isConnected) {
+                          if (isDirecting) {
                             widget.service
                                 .mouseScroll((d.delta.dy * -15).round());
-                          } else {
-                            AndroidVirtualDisplayService()
-                                .mouseScroll(0, d.delta.dy * -12);
                           }
                         },
                         child: Container(
@@ -244,10 +242,10 @@ class _TrackpadSurfaceState extends State<TrackpadSurface> {
                     ),
                   ),
                   onPressed: () {
-                    if (isConnected) {
+                    if (isDirecting) {
                       widget.service.mouseClick('middle');
                     } else {
-                      AndroidVirtualDisplayService().mouseScroll(0, -60);
+                      _showDisconnectedFeedback();
                     }
                   },
                   child: const Icon(Icons.adjust_rounded, size: 20),

@@ -25,6 +25,72 @@ class _ControlTabState extends State<ControlTab> {
         // Barra de acciones rápidas del sistema
         QuickActionBar(service: widget.service),
 
+        // Selector rápido de equipo activo si hay conexiones múltiples o modo espejo
+        if (widget.service.activeSessions.isNotEmpty)
+          Container(
+            height: 38,
+            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                ...widget.service.activeSessions.map((s) {
+                  final isFocused =
+                      widget.service.focusedSessionId == s.id &&
+                          !widget.service.isMirrored;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      avatar: Icon(
+                        Icons.computer_rounded,
+                        size: 14,
+                        color: isFocused ? Colors.black : Colors.white70,
+                      ),
+                      label: Text(s.displayName),
+                      selected: isFocused,
+                      selectedColor: AppTheme.primary,
+                      labelStyle: TextStyle(
+                        fontSize: 11,
+                        fontWeight:
+                            isFocused ? FontWeight.bold : FontWeight.normal,
+                        color: isFocused ? Colors.black : Colors.white,
+                      ),
+                      onSelected: (_) =>
+                          widget.service.switchFocusToDevice(s.id),
+                    ),
+                  );
+                }),
+                if (widget.service.activeSessions.length > 1)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ActionChip(
+                      avatar: Icon(
+                        Icons.copy_rounded,
+                        size: 14,
+                        color: widget.service.isMirrored
+                            ? Colors.black
+                            : AppTheme.warning,
+                      ),
+                      label: const Text('Modo Espejo'),
+                      backgroundColor: widget.service.isMirrored
+                          ? AppTheme.warning
+                          : AppTheme.surfaceVariant,
+                      labelStyle: TextStyle(
+                        fontSize: 11,
+                        color: widget.service.isMirrored
+                            ? Colors.black
+                            : Colors.white,
+                        fontWeight: widget.service.isMirrored
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                      ),
+                      onPressed: () => widget.service
+                          .setMirrorMode(!widget.service.isMirrored),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
         // Barra de herramientas del trackpad (Sensibilidad y Teclado)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),

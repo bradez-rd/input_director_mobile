@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:input_director_mobile/services/native_udp_client.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('Local Handshake Test to Input Director on 10.0.0.9', () async {
     final client = NativeUdpClient();
 

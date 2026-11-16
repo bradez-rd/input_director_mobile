@@ -85,8 +85,24 @@ class MainActivity : FlutterActivity(), VirtualOverlayService.EdgeTransitionList
                     result.success(true)
                 }
                 "stopOverlayService" -> {
+                    VirtualOverlayService.hideCursor()
                     val intent = Intent(this, VirtualOverlayService::class.java)
                     stopService(intent)
+                    result.success(true)
+                }
+                "hideCursor" -> {
+                    VirtualOverlayService.hideCursor()
+                    result.success(true)
+                }
+                "setDirectorEndpoint" -> {
+                    val ip = call.argument<String>("ip") ?: ""
+                    val port = call.argument<Int>("port") ?: 31234
+                    val sysIndex = call.argument<Int>("systemIndex") ?: 0
+                    if (ip.isNotEmpty()) {
+                        DirectUdpTransitionSender.directorIp = ip
+                        DirectUdpTransitionSender.directorPort = port
+                        DirectUdpTransitionSender.clientSystemIndex = sysIndex
+                    }
                     result.success(true)
                 }
                 "isOverlayRunning" -> {

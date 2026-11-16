@@ -509,21 +509,21 @@ class _ConfigTabState extends State<ConfigTab> {
                   Expanded(
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.radar_rounded),
-                      label: const Text('Escanear Red'),
-                      onPressed: kIsWeb
+                      label: Text(widget.service.isScanning ? 'Escaneando...' : 'Escanear Red'),
+                      onPressed: kIsWeb || widget.service.isScanning
                           ? null
                           : () async {
-                              final ips =
-                                  await widget.service.inspectLocalNetwork();
+                              await widget.service.scanNetwork();
                               if (context.mounted) {
+                                final count = widget.service.discoveredDevices.length;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      ips.isEmpty
-                                          ? 'No se encontraron interfaces activas.'
-                                          : 'Interfaces locales: ${ips.join(", ")}',
+                                      count == 0
+                                          ? 'Escaneo completado. No se encontraron nuevos equipos en la red local.'
+                                          : 'Escaneo completado: $count equipo(s) detectado(s). Revisa la pestaña Sistemas.',
                                     ),
-                                    backgroundColor: AppTheme.primary,
+                                    backgroundColor: count > 0 ? AppTheme.success : AppTheme.primary,
                                   ),
                                 );
                               }

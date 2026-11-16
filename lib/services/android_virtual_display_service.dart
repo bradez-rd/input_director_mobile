@@ -23,7 +23,9 @@ class AndroidVirtualDisplayService {
       _edgeTransitionController.stream;
 
   AndroidVirtualDisplayService._internal() {
-    _channel.setMethodCallHandler(_handleMethodCall);
+    try {
+      _channel.setMethodCallHandler(_handleMethodCall);
+    } catch (_) {}
   }
 
   Future<dynamic> _handleMethodCall(MethodCall call) async {
@@ -114,6 +116,25 @@ class AndroidVirtualDisplayService {
     } catch (_) {
       return false;
     }
+  }
+
+  Future<bool> hideCursor() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('hideCursor');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setDirectorEndpoint(String ip, int port, {int systemIndex = 0}) async {
+    try {
+      await _channel.invokeMethod('setDirectorEndpoint', {
+        'ip': ip,
+        'port': port,
+        'systemIndex': systemIndex,
+      });
+    } catch (_) {}
   }
 
   Future<bool> isOverlayRunning() async {

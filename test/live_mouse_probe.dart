@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:input_director_mobile/services/native_udp_client.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('Prueba de movimiento absoluto normalizado en 10.0.0.171', () async {
     print('====================================================');
     print('PRUEBA DE MOVIMIENTO NORMALIZADO (0x8001) EN 10.0.0.171');

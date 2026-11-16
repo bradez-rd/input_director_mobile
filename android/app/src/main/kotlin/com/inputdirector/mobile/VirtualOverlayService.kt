@@ -70,6 +70,14 @@ class VirtualOverlayService : Service() {
         fun showCursor() {
             instance?.ensureCursorVisible()
         }
+
+        fun hideCursor() {
+            val service = instance ?: return
+            service.isCursorHiddenForTransition = true
+            service.cursorView?.post {
+                service.cursorView?.visibility = View.GONE
+            }
+        }
     }
 
     private lateinit var windowManager: WindowManager
@@ -314,6 +322,7 @@ class VirtualOverlayService : Service() {
 
     override fun onDestroy() {
         try {
+            cursorView?.visibility = View.GONE
             if (cursorView != null && cursorView?.isAttachedToWindow == true) {
                 windowManager.removeView(cursorView)
             }

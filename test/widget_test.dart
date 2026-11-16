@@ -6,9 +6,9 @@ void main() {
     await tester.pumpWidget(const InputDirectorRemoteApp());
     expect(find.text('Input Director'), findsWidgets);
     expect(find.text('Control'), findsOneWidget);
+    expect(find.text('Sistemas'), findsOneWidget);
     expect(find.text('Pantalla'), findsOneWidget);
     expect(find.text('Macros'), findsOneWidget);
-    expect(find.text('Seguridad'), findsOneWidget);
     expect(find.text('Logs'), findsOneWidget);
     expect(find.text('Config'), findsOneWidget);
 
