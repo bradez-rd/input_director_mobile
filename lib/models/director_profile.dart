@@ -129,7 +129,7 @@ class DirectorProfile {
       ),
       clients: [
         ClientSystem(
-          host: 'win-4ns65gb0t6h',
+          host: 'PC-1',
           port: 31234,
           left: 18,
           top: 0,

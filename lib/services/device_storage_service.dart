@@ -26,9 +26,45 @@ class DeviceStorageService {
         return [];
       }
       final List<dynamic> decoded = jsonDecode(jsonString) as List<dynamic>;
-      return decoded
+      final rawList = decoded
           .map((item) => PairedDevice.fromJson(Map<String, dynamic>.from(item as Map)))
           .toList();
+
+      // Normalizar y consolidar dispositivos por IP:
+      // El puerto correcto para la conexión normal es 31234. Si un equipo se guardó previamente
+      // con un puerto efímero dinámico del SO (rango >= 40000, ej. 50528) o si hay entradas duplicadas
+      // para la misma IP, consolidarlas en una sola con el puerto correcto 31234 y el nombre más descriptivo.
+      final Map<String, PairedDevice> byHost = {};
+      bool neededCleanup = false;
+
+      for (final dev in rawList) {
+        final hostKey = dev.host;
+        final isEphemeral = dev.port >= 40000 && dev.port <= 65535;
+        final cleanPort = isEphemeral ? 31234 : dev.port;
+        if (isEphemeral) neededCleanup = true;
+
+        if (!byHost.containsKey(hostKey)) {
+          byHost[hostKey] = dev.copyWith(port: cleanPort);
+        } else {
+          neededCleanup = true;
+          final existing = byHost[hostKey]!;
+          final bestName = (existing.name.startsWith('PC ') && !dev.name.startsWith('PC '))
+              ? dev.name
+              : existing.name;
+          final bestPort = (existing.port == 31234 || cleanPort == 31234) ? 31234 : existing.port;
+          byHost[hostKey] = existing.copyWith(
+            name: bestName,
+            port: bestPort,
+            autoConnect: existing.autoConnect || dev.autoConnect,
+          );
+        }
+      }
+
+      final result = byHost.values.toList();
+      if (neededCleanup) {
+        await savePairedDevices(result);
+      }
+      return result;
     } catch (_) {
       return [];
     }

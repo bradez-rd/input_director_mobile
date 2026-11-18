@@ -56,6 +56,7 @@ class InputDirectorService extends ChangeNotifier {
   StreamSubscription? _nativeLinkSub;
   StreamSubscription? _discoveredSub;
   StreamSubscription<EdgeTransitionEvent>? _edgeTransitionSub;
+  Timer? _logNotifyTimer;
 
   LinkState get linkState => _linkState;
   DirectorState get state => _state;
@@ -122,7 +123,7 @@ class InputDirectorService extends ChangeNotifier {
       _logs.insert(0, entry);
       if (_logs.length > 500) _logs.removeLast();
       _writeDiagnosticLog(entry);
-      notifyListeners();
+      _throttleLogNotification();
     });
 
     _discoveredSub = _native.discoveredStream.listen((_) {
@@ -568,6 +569,14 @@ class InputDirectorService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _throttleLogNotification() {
+    if (_isDisposed) return;
+    if (_logNotifyTimer?.isActive ?? false) return;
+    _logNotifyTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!_isDisposed) notifyListeners();
+    });
+  }
+
   @override
   void notifyListeners() {
     if (!_isDisposed) {
@@ -578,6 +587,7 @@ class InputDirectorService extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _logNotifyTimer?.cancel();
     _nativeStateSub?.cancel();
     _nativeLinkSub?.cancel();
     _discoveredSub?.cancel();

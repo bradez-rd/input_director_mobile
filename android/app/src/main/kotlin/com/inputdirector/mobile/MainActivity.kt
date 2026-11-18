@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -16,10 +17,12 @@ class MainActivity : FlutterActivity(), VirtualOverlayService.EdgeTransitionList
     private val CHANNEL = "com.inputdirector.mobile/virtual_display"
     private var virtualDisplayHelper: VirtualDisplayHelper? = null
     private var methodChannel: MethodChannel? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        acquireMulticastLock()
         virtualDisplayHelper = VirtualDisplayHelper(this)
         VirtualOverlayService.edgeTransitionListener = this
 
@@ -268,7 +271,23 @@ class MainActivity : FlutterActivity(), VirtualOverlayService.EdgeTransitionList
         return AndroidInputAccessibilityService.isRunning
     }
 
+    private fun acquireMulticastLock() {
+        try {
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            multicastLock = wifiManager?.createMulticastLock("InputDirectorMulticastLock")?.apply {
+                setReferenceCounted(true)
+                acquire()
+            }
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
+        try {
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
+        } catch (_: Exception) {}
+        multicastLock = null
         VirtualOverlayService.edgeTransitionListener = null
         virtualDisplayHelper?.releaseVirtualDisplay()
         super.onDestroy()

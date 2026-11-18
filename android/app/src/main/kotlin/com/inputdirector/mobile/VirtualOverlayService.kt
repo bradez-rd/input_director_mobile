@@ -90,6 +90,7 @@ class VirtualOverlayService : Service() {
 
     private var lastEdgeTransitionTime = 0L
     private var isCursorHiddenForTransition = false
+    private var isLayoutUpdatePending = false
 
     private val cursorParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -224,15 +225,19 @@ class VirtualOverlayService : Service() {
         cursorParams.x = pointerX.toInt()
         cursorParams.y = pointerY.toInt()
 
-        cursorView?.post {
-            try {
-                if (cursorView?.isAttachedToWindow == true) {
-                    if (cursorView?.visibility != View.VISIBLE) {
-                        cursorView?.visibility = View.VISIBLE
+        if (!isLayoutUpdatePending) {
+            isLayoutUpdatePending = true
+            cursorView?.post {
+                isLayoutUpdatePending = false
+                try {
+                    if (cursorView?.isAttachedToWindow == true) {
+                        if (cursorView?.visibility != View.VISIBLE) {
+                            cursorView?.visibility = View.VISIBLE
+                        }
+                        windowManager.updateViewLayout(cursorView, cursorParams)
                     }
-                    windowManager.updateViewLayout(cursorView, cursorParams)
-                }
-            } catch (_: Exception) {}
+                } catch (_: Exception) {}
+            }
         }
     }
 

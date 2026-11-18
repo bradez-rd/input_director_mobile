@@ -205,4 +205,79 @@ void main() {
       service.dispose();
     });
   });
+
+  group('Escenario 8: Verificación de Handshake Tipo 5 (Grant Access) y Ping/Pong Tipo 42/43', () {
+    test('Envía Type 5 con hostname en offset 140 y mantiene conexión con Type 43 Pong', () async {
+      // 1. Crear socket que simula Input Director en el PC
+      final mockPcSocket = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final pcPort = mockPcSocket.port;
+
+      final client = NativeUdpClient();
+      final receivedTypes = <int>[];
+      String? extractedHostname;
+
+      mockPcSocket.listen((event) {
+        if (event == RawSocketEvent.read) {
+          final dg = mockPcSocket.receive();
+          if (dg != null && dg.data.length >= 140) {
+            final bd = ByteData.sublistView(dg.data);
+            final type = bd.getUint32(0x14, Endian.little);
+            receivedTypes.add(type);
+
+            if (type == 5) {
+              // Extraer hostname UTF-16LE en offset 140
+              final buf = StringBuffer();
+              for (int i = 140; i < dg.data.length - 1; i += 2) {
+                final code = bd.getUint16(i, Endian.little);
+                if (code == 0) break;
+                buf.writeCharCode(code);
+              }
+              extractedHostname = buf.toString();
+            }
+
+            if (type == 42) {
+              // Responder con Tipo 43 (Pong) simulando Input Director en PC
+              final pong = Uint8List(140);
+              final pbd = ByteData.sublistView(pong);
+              pbd.setUint32(0x00, 0x12217, Endian.little);
+              pbd.setUint32(0x04, 0xd43b8f03, Endian.little);
+              pbd.setUint32(0x08, 0x12217, Endian.little);
+              pbd.setUint32(0x0c, 140, Endian.little);
+              pbd.setUint32(0x10, 0x1b, Endian.little);
+              pbd.setUint32(0x14, 43, Endian.little); // Tipo 43: Pong
+              pbd.setUint32(0x18, 140, Endian.little);
+              pbd.setUint32(0x1c, 0x1234, Endian.little);
+              pbd.setUint32(0x34, 31234, Endian.little);
+              pbd.setUint32(0x38, 140, Endian.little);
+              mockPcSocket.send(pong, dg.address, dg.port);
+            }
+          }
+        }
+      });
+
+      // 2. Conectar cliente hacia el mock PC
+      await client.connectDevice(
+        '127.0.0.1',
+        port: pcPort,
+        clientName: 'SAMSUNG-TAB-PRO',
+        targetHostName: 'MI-PC-WINDOWS',
+      );
+
+      // Esperar brevemente a que se intercambien los paquetes
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+
+      // Verificar que se envió Tipo 5 y Tipo 42
+      expect(receivedTypes.contains(5), isTrue, reason: 'Debe enviar Tipo 5 para abrir "Grant Access" en PC');
+      expect(receivedTypes.contains(42), isTrue, reason: 'Debe enviar Tipo 42 Ping');
+      expect(extractedHostname, 'SAMSUNG-TAB-PRO', reason: 'El hostname UTF-16LE debe comenzar en offset 140');
+
+      // Verificar que al recibir Tipo 43 Pong, la sesión está confirmada y conectada
+      final session = client.focusedSession;
+      expect(session, isNotNull);
+      expect(session!.isConnected, isTrue);
+
+      mockPcSocket.close();
+      await client.disconnect();
+    });
+  });
 }

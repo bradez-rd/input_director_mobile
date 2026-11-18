@@ -38,12 +38,21 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   final InputDirectorService _service = InputDirectorService();
+  final GlobalKey<SystemsTabState> _systemsTabKey = GlobalKey<SystemsTabState>();
   int _currentIndex = 0;
+  late final List<Widget> _tabs;
 
   @override
   void initState() {
     super.initState();
     _service.addListener(_onServiceUpdate);
+    _tabs = [
+      ControlTab(service: _service),
+      SystemsTab(key: _systemsTabKey, service: _service),
+      const VirtualScreenTab(),
+      MacrosTab(service: _service),
+      LogsTab(service: _service),
+    ];
   }
 
   void _onServiceUpdate() {
@@ -60,24 +69,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tabs = [
-      ControlTab(service: _service),
-      SystemsTab(service: _service),
-      const VirtualScreenTab(),
-      MacrosTab(service: _service),
-      LogsTab(service: _service),
-      ConfigTab(service: _service),
-    ];
-
     return Scaffold(
       appBar: AppHeader(
         service: _service,
-        onOpenNetworkSettings: () => setState(() => _currentIndex = 1),
+        onOpenNetworkSettings: () {
+          setState(() => _currentIndex = 1);
+          _systemsTabKey.currentState?.switchToSettings();
+        },
         onOpenLogs: () => setState(() => _currentIndex = 4),
       ),
       body: IndexedStack(
         index: _currentIndex,
-        children: tabs,
+        children: _tabs,
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
@@ -108,11 +111,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             icon: Icon(Icons.terminal_outlined),
             selectedIcon: Icon(Icons.terminal_rounded),
             label: 'Logs',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Config',
           ),
         ],
       ),

@@ -4,6 +4,7 @@ plugins {
 }
 
 android {
+    ndkVersion = "28.2.13676358"
     namespace = "com.inputdirector.mobile"
     compileSdk = flutter.compileSdkVersion
     buildToolsVersion = "36.0.0"
@@ -20,8 +21,12 @@ android {
         versionName = flutter.versionName
     }
     packaging {
-        jniLibs.keepDebugSymbols += "**/*.so"
-        jniLibs.useLegacyPackaging = true
+        jniLibs {
+            excludes += listOf(
+                "**/libVkLayer_*.so",
+                "**/libGLESv2*.so"
+            )
+        }
     }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
 }
