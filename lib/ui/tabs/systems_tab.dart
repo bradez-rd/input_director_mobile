@@ -416,23 +416,36 @@ class SystemsTabState extends State<SystemsTab>
                       ),
                     ],
                   ),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isMirrored
-                          ? AppTheme.warning
-                          : AppTheme.surfaceVariant,
-                      foregroundColor:
-                          isMirrored ? Colors.black : Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      textStyle: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.bold),
+                  if (!isConnected)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primary,
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        textStyle: const TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: const Text('Reintentar'),
+                      onPressed: () => service.retryConnection(),
+                    )
+                  else
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: isMirrored
+                            ? AppTheme.warning
+                            : AppTheme.surfaceVariant,
+                        foregroundColor:
+                            isMirrored ? Colors.black : Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        textStyle: const TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                      onPressed: () => service.setMirrorMode(!isMirrored),
+                      child: Text(isMirrored ? 'Detener Espejo' : 'Modo Espejo'),
                     ),
-                    onPressed: isConnected
-                        ? () => service.setMirrorMode(!isMirrored)
-                        : null,
-                    child: Text(isMirrored ? 'Detener Espejo' : 'Modo Espejo'),
-                  ),
                 ],
               ),
               if (activeSessions.length > 1 && !isMirrored) ...[
@@ -1253,31 +1266,9 @@ class SystemsTabState extends State<SystemsTab>
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      icon: const Icon(Icons.radar_rounded),
-                      label: Text(service.isScanning
-                          ? 'Escaneando...'
-                          : 'Escanear Red LAN'),
-                      onPressed: kIsWeb || service.isScanning
-                          ? null
-                          : () async {
-                              await service.scanNetwork();
-                              if (context.mounted) {
-                                final count =
-                                    service.discoveredDevices.length;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      count == 0
-                                          ? 'Escaneo completado. No se encontraron nuevos equipos en la red local.'
-                                          : 'Escaneo completado: $count equipo(s) detectado(s).',
-                                    ),
-                                    backgroundColor: count > 0
-                                        ? AppTheme.success
-                                        : AppTheme.primary,
-                                  ),
-                                );
-                              }
-                            },
+                      icon: const Icon(Icons.devices_other_rounded),
+                      label: const Text('Equipos en Red'),
+                      onPressed: switchToDevices,
                     ),
                   ),
                   const SizedBox(width: 10),

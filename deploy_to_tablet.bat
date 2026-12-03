@@ -9,8 +9,8 @@ cd /d "%PROJECT_DIR%"
 echo =====================================================================
 echo    INPUT DIRECTOR MOBILE - COMPILACION E INSTALACION EN TABLET
 echo =====================================================================
-echo Dispositivo objetivo: Samsung Galaxy Tab A7 [SM-T505] - Android 12
-echo Host SSH: admin [10.0.0.16:8022]
+echo Dispositivo objetivo: tablet configurada mediante SSH
+echo Host SSH: admin
 echo Carpeta del proyecto: %PROJECT_DIR%
 echo =====================================================================
 echo(

@@ -1,29 +1,32 @@
-# Input Director Mobile — UDP nativo
+# Input Director Mobile
 
-Aplicación Flutter que se comunica directamente con el protocolo UDP binario
-de Input Director en el puerto `31234`. No incluye puente HTTP/WebSocket,
-Node.js, PowerShell ni `IDCmd`.
+Cliente Android no oficial para controlar equipos con Input Director mediante su protocolo UDP en una red local. Incluye panel táctil, teclado, descubrimiento de equipos y un modo receptor para controlar la tablet desde un Director.
 
-## Capacidades
+## Requisitos
 
-- Movimiento relativo de ratón, clics y rueda con sensibilidad regulable.
-- Teclado virtual, texto Unicode y atajos de teclado de Windows.
-- Conexión directa por IP/hostname y nombre de cliente autorizado (`TABLET-ID`).
-- **Apartado de Configuraciones (`ConfigTab`)**: Ajuste en caliente de IP/host, puerto 31234, nombre autorizado, sensibilidad de cursor y scroll, inversión de desplazamiento, frecuencia de heartbeat UDP y reconexión automática.
-- **Apartado de Logs (`LogsTab`)**: Monitor de telemetría de paquetes (enviados/recibidos), filtrado en tiempo real por nivel (Info, Éxito, Advertencia, Error) y búsqueda de texto, copiado con un toque al portapapeles y limpieza de sesión.
-- **Documentación de APIs y Contratos**: Consulta el análisis completo de ingeniería inversa en [`docs/INPUT_DIRECTOR_API_CONTRACTS.md`](file:///c:/Users/Administrator/Desktop/proyectos/input_director_mobile/docs/INPUT_DIRECTOR_API_CONTRACTS.md).
+- Flutter 3.47 o posterior y Dart 3.13 o posterior.
+- Android SDK y Java 17 para compilar la APK.
+- Input Director instalado en el equipo Windows. La app y el equipo deben compartir una red local de confianza.
+- Permisos de superposición y accesibilidad en Android para el control de la tablet. Root es opcional; se utiliza solo cuando está disponible.
 
-## Configuración y Conexión
+El modo receptor está apagado inicialmente. Para recibir entrada, vincula primero el equipo Windows desde **Sistemas**, verifica su dirección y activa **Modo receptor** en **Ajustes y protocolo**. Los equipos no vinculados no pueden iniciar una sesión de control. Usa la lista de equipos autorizados de Input Director; no habilites el acceso desde cualquier equipo.
 
-1. En Input Director (PC Director), autoriza el cliente en la pestaña **Client Systems** -> **Add** con el nombre configurado en la app (por defecto, `TABLET-ID`).
-2. En la pestaña **Security** del PC Director, selecciona *Allow any computer to take control* o agrega la IP de la tableta/móvil.
-3. Permite tráfico UDP entrante y saliente por el puerto `31234` en el Firewall de Windows para `InputDirector.exe`.
-4. En la pestaña **Config** de la app móvil, indica la IP del PC Director y pulsa **Conectar por UDP**.
-
-## Verificación
+## Desarrollo
 
 ```powershell
+flutter pub get
 flutter analyze
 flutter test
 flutter build apk --debug
 ```
+
+`test/local_handshake_test.dart` se omite sin `--dart-define=INPUT_DIRECTOR_TEST_HOST=<host>` porque contacta un equipo real de la red local. `test/live_mouse_probe.dart` envía movimientos reales y debe ejecutarse solo manualmente. La compilación de Android requiere el wrapper incluido en `android/gradle/wrapper`.
+
+## Configuración
+
+1. Autoriza el nombre del cliente en Input Director, en **Client Systems**.
+2. Configura el firewall del equipo Windows para permitir el puerto UDP que uses con Input Director.
+3. En la app, añade la dirección del equipo en **Sistemas** y conecta. El estado conectado aparece después de recibir una respuesta del equipo.
+4. Para controlar Android desde Windows, activa los permisos de accesibilidad y superposición en Android y después habilita el modo receptor.
+
+El protocolo implementado aquí transmite paquetes sin cifrar y la vinculación por dirección/GUID no constituye autenticación criptográfica. Utilízalo únicamente en una red local de confianza. Véanse los [contratos del protocolo](docs/INPUT_DIRECTOR_API_CONTRACTS.md) y las [notas de procedencia y uso personal](docs/PROVENANCE_AND_USE.md).

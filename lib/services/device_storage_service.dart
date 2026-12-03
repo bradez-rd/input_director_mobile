@@ -39,12 +39,20 @@ class DeviceStorageService {
 
       for (final dev in rawList) {
         final hostKey = dev.host;
-        final isEphemeral = dev.port >= 40000 && dev.port <= 65535;
+
+        // Ignorar si es la propia tablet o dirección inválida
+        if (hostKey == '0.0.0.0' || dev.name == 'TABLET-ID') {
+          neededCleanup = true;
+          continue;
+        }
+
+        final isEphemeral = dev.port >= 49152 && dev.port <= 65535;
         final cleanPort = isEphemeral ? 31234 : dev.port;
         if (isEphemeral) neededCleanup = true;
 
+        final preservedId = dev.id.isNotEmpty ? dev.id : hostKey;
         if (!byHost.containsKey(hostKey)) {
-          byHost[hostKey] = dev.copyWith(port: cleanPort);
+          byHost[hostKey] = dev.copyWith(id: preservedId, port: cleanPort);
         } else {
           neededCleanup = true;
           final existing = byHost[hostKey]!;
@@ -53,6 +61,7 @@ class DeviceStorageService {
               : existing.name;
           final bestPort = (existing.port == 31234 || cleanPort == 31234) ? 31234 : existing.port;
           byHost[hostKey] = existing.copyWith(
+            id: existing.id.isNotEmpty ? existing.id : hostKey,
             name: bestName,
             port: bestPort,
             autoConnect: existing.autoConnect || dev.autoConnect,
@@ -80,11 +89,17 @@ class DeviceStorageService {
 
   Future<void> addOrUpdatePairedDevice(PairedDevice device) async {
     final devices = await loadPairedDevices();
-    final index = devices.indexWhere((d) => d.id == device.id || (d.host == device.host && d.port == device.port));
+    final isEphemeral = device.port >= 49152 && device.port <= 65535;
+    final cleanPort = isEphemeral ? 31234 : device.port;
+    final normalized = device.copyWith(
+      id: device.id.isNotEmpty ? device.id : device.host,
+      port: cleanPort,
+    );
+    final index = devices.indexWhere((d) => d.id == normalized.id || d.host == normalized.host);
     if (index >= 0) {
-      devices[index] = device;
+      devices[index] = normalized;
     } else {
-      devices.add(device);
+      devices.add(normalized);
     }
     await savePairedDevices(devices);
   }

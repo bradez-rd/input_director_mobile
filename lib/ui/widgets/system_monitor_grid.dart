@@ -22,9 +22,15 @@ class SystemMonitorGrid extends StatelessWidget {
         ? service.profiles.first
         : null;
 
-    final director = currentProfile?.directorMonitor ??
-        const ClientSystem(host: 'DIRECTOR (Local)', isDirector: true);
-    final clients = currentProfile?.clients ?? [];
+    if (currentProfile == null) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text('No hay un perfil de monitores importado.'),
+      );
+    }
+
+    final director = currentProfile.directorMonitor;
+    final clients = currentProfile.clients;
 
     // Reunir todos los sistemas con sus coordenadas de cuadrícula
     final allSystems = <ClientSystem>[director, ...clients];

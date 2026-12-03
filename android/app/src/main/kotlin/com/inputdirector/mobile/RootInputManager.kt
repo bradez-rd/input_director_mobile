@@ -18,7 +18,7 @@ object RootInputManager {
 
     private var suProcess: Process? = null
     private var writer: BufferedWriter? = null
-    private var isRootConfirmed = false
+    @Volatile private var isRootConfirmed = false
 
     private val workerThread = HandlerThread("RootInputWorker").apply { start() }
     private val workerHandler = Handler(workerThread.looper)
@@ -28,7 +28,7 @@ object RootInputManager {
     }
 
     val isAvailable: Boolean
-        get() = true // App tiene permisos root permanentes en la base de datos de Magisk (uid 10228)
+        get() = isRootConfirmed && suProcess?.isAlive == true
 
     @Synchronized
     private fun initShell(): Boolean {
@@ -46,6 +46,7 @@ object RootInputManager {
                     val reader = proc.inputStream.bufferedReader()
                     while (true) {
                         val line = reader.readLine() ?: break
+                        if (line == "ROOT_READY") isRootConfirmed = true
                         Log.v(TAG, "su output: $line")
                     }
                 } catch (_: Exception) {}
@@ -54,7 +55,6 @@ object RootInputManager {
             // Comprobar disponibilidad de root
             writer?.write("echo ROOT_READY\n")
             writer?.flush()
-            isRootConfirmed = true
             Log.i(TAG, "Sesión de shell root inicializada y persistente.")
             return true
         } catch (e: Exception) {
@@ -74,6 +74,7 @@ object RootInputManager {
         } catch (_: Exception) {}
         writer = null
         suProcess = null
+        isRootConfirmed = false
     }
 
     fun execute(command: String) {
@@ -85,7 +86,7 @@ object RootInputManager {
                 writer?.write(command + "\n")
                 writer?.flush()
             } catch (e: Exception) {
-                Log.w(TAG, "Error ejecutando '$command', reiniciando shell: ${e.message}")
+                Log.w(TAG, "Error ejecutando comando de entrada, reiniciando shell: ${e.message}")
                 if (initShell()) {
                     try {
                         writer?.write(command + "\n")
@@ -148,20 +149,8 @@ object RootInputManager {
      * Inyección directa de texto sin comillas literales que rompan el comando
      */
     fun text(rawText: String) {
-        val escaped = rawText
-            .replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace("\"", "\\\"")
-            .replace(" ", "%s")
-            .replace("&", "\\&")
-            .replace(";", "\\;")
-            .replace("(", "\\(")
-            .replace(")", "\\)")
-            .replace("<", "\\<")
-            .replace(">", "\\>")
-            .replace("$", "\\$")
-            .replace("`", "\\`")
-        execute("input text $escaped")
+        val escaped = rawText.replace("'", "'\\''").replace(" ", "%s")
+        execute("input text '$escaped'")
     }
 }
 

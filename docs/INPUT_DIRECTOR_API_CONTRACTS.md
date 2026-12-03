@@ -151,7 +151,7 @@ Para que la aplicación móvil (`input_director_mobile`) funcione al 100%:
 
 ## 5. Implementación en la App Móvil (`input_director_mobile`)
 
-La app Flutter implementa el protocolo UDP nativo en [native_udp_client.dart](file:///c:/Users/Administrator/Desktop/proyectos/input_director_mobile/lib/services/native_udp_client.dart):
+La app Flutter implementa el protocolo UDP nativo en [native_udp_client.dart](../lib/services/native_udp_client.dart):
 - Handshake automático tipo 3 -> respuesta tipo 4.
 - Keep-Alive cada 2 segundos con confirmación de sesión tipo 20.
 - Transmisión en tiempo real de eventos de ratón (Trackpad fluido) y teclado (atajos y texto).

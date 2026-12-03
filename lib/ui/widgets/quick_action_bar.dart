@@ -17,6 +17,19 @@ class QuickActionBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Row(
         children: [
+          if (!isConnected) ...[
+            ActionChip(
+              avatar: const Icon(Icons.refresh_rounded,
+                  size: 16, color: AppTheme.primary),
+              label: const Text('Reintentar conexión',
+                  style: TextStyle(
+                      color: AppTheme.primary, fontWeight: FontWeight.bold)),
+              backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
+              side: const BorderSide(color: AppTheme.primary),
+              onPressed: () => service.retryConnection(),
+            ),
+            const SizedBox(width: 8),
+          ],
           // Bloquear Pantalla (Win + L)
           ActionChip(
             avatar: const Icon(Icons.lock_rounded, size: 16),

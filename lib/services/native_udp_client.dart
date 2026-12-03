@@ -23,6 +23,7 @@ class DeviceSession {
   int packetSequence;
   int sessionId;
   int clientSystemIndex;
+  Uint8List? peerGuid;
   DateTime lastPacketReceived;
   DateTime lastKeepAliveSent;
 
@@ -64,6 +65,7 @@ class NativeUdpClient {
 
   // Mapa de sesiones múltiples (permite 3 o más dispositivos simultáneos)
   final Map<String, DeviceSession> _sessions = {};
+  final Set<String> _allowedIncomingHosts = {};
   String? _focusedSessionId;
   bool _mirrorMode = false;
 
@@ -76,9 +78,6 @@ class NativeUdpClient {
   int _packetsSent = 0;
   int _packetsReceived = 0;
   int _keepAliveSeconds = 2;
-  int _incomingMouseMoves = 0;
-  int _incomingMouseDx = 0;
-  int _incomingMouseDy = 0;
   DateTime? _lastEdgeTransitionTime;
 
   late final Uint8List _guid;
@@ -153,6 +152,13 @@ class NativeUdpClient {
     _clientName = name;
   }
 
+  /// Equipos vinculados por el usuario que pueden dirigir esta tablet.
+  void setAllowedIncomingHosts(Iterable<String> hosts) {
+    _allowedIncomingHosts
+      ..clear()
+      ..addAll(hosts.where((host) => host.isNotEmpty));
+  }
+
   void setMirrorMode(bool enabled) {
     _mirrorMode = enabled;
     _updateOverallState();
@@ -169,24 +175,54 @@ class NativeUdpClient {
     }
   }
 
+  void _closeSocket() {
+    try {
+      _socket?.close();
+    } catch (_) {}
+    _socket = null;
+  }
+
+  Future<void> reopenSocketIfNeeded() async {
+    _closeSocket();
+    await _ensureSocket();
+  }
+
   Future<void> _ensureSocket() async {
     if (_socket != null) return;
     _local ??= await _findDefaultLocalAddress();
-    try {
-      _socket = await RawDatagramSocket.bind(
-        InternetAddress.anyIPv4,
-        defaultPort,
-        reuseAddress: true,
-        reusePort: false,
-      );
-    } catch (e) {
-      _log(NativeLogLevel.warning,
-          'Puerto $defaultPort ocupado ($e). Abriendo en puerto dinámico.');
-      _socket = await RawDatagramSocket.bind(
-        InternetAddress.anyIPv4,
-        0,
-      );
+
+    // Reintentar bind en defaultPort (31234) hasta 3 veces con reuseAddress: true (y reusePort en Android/Linux)
+    // para evitar caer innecesariamente en un puerto dinámico efímero en reaperturas rápidas de la app.
+    final canReusePort = !Platform.isWindows;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        _socket = await RawDatagramSocket.bind(
+          InternetAddress.anyIPv4,
+          defaultPort,
+          reuseAddress: true,
+          reusePort: canReusePort,
+        );
+        break;
+      } catch (e) {
+        if (attempt < 2) {
+          await Future.delayed(const Duration(milliseconds: 60));
+        } else {
+          _log(NativeLogLevel.warning,
+              'Puerto $defaultPort ocupado ($e). Abriendo en puerto dinámico.');
+          try {
+            _socket = await RawDatagramSocket.bind(
+              InternetAddress.anyIPv4,
+              0,
+            );
+          } catch (bindErr) {
+            _log(NativeLogLevel.error, 'No se pudo vincular socket UDP: $bindErr');
+            return;
+          }
+        }
+      }
     }
+
+    if (_socket == null) return;
 
     try {
       _socket!.broadcastEnabled = true;
@@ -198,7 +234,14 @@ class NativeUdpClient {
         'Socket UDP nativo activo en ${_socket!.address.address}:${_socket!.port}');
     _socket!.listen(
       _onSocket,
-      onError: (Object e) => _log(NativeLogLevel.error, 'Error de socket UDP: $e'),
+      onError: (Object e) {
+        _log(NativeLogLevel.error, 'Error de socket UDP: $e');
+        _closeSocket();
+      },
+      onDone: () {
+        _log(NativeLogLevel.warning, 'Socket UDP cerrado.');
+        _closeSocket();
+      },
     );
 
     _startTimers();
@@ -234,8 +277,10 @@ class NativeUdpClient {
           stateChanged = true;
           _log(
             NativeLogLevel.warning,
-            'Conexión perdida con ${session.displayName} (${session.address.address}) por tiempo de espera (${silence.inSeconds}s sin respuesta).',
+            'Conexión perdida con ${session.displayName} (${session.address.address}) por tiempo de espera (${silence.inSeconds}s sin respuesta). Reintentando handshake...',
           );
+          _sendHandshakeTo(session);
+          _sendPingTo(session);
         }
       } else {
         // En espera de confirmación / autorización en el equipo remoto
@@ -244,6 +289,9 @@ class NativeUdpClient {
             NativeLogLevel.warning,
             'Esperando autorización de ${session.displayName} (${session.address.address}). Comprueba si aparece el diálogo "Grant Access" en la pantalla del PC.',
           );
+          _sendHandshakeTo(session);
+          _sendPingTo(session);
+          _sendType5Authorization(session);
           session.lastPacketReceived = now; // Renovar para no repetir el aviso cada 1.5s
         }
       }
@@ -350,6 +398,7 @@ class NativeUdpClient {
         throw const SocketException('No se encontró dirección IPv4 para el equipo');
       }
       final targetAddr = addresses.first;
+      _allowedIncomingHosts.add(targetAddr.address);
       final sessionIdKey = '${targetAddr.address}:$port';
 
       _local = await _chooseLocalAddress(targetAddr);
@@ -394,29 +443,21 @@ class NativeUdpClient {
         if (_sessions.containsKey(sessionIdKey) && !_sessions[sessionIdKey]!.isConnected) {
           _sendType5Authorization(session!);
           _sendPingTo(session);
+          _sendHandshakeTo(session);
         }
       });
       Timer(const Duration(milliseconds: 1000), () {
         if (_sessions.containsKey(sessionIdKey) && !_sessions[sessionIdKey]!.isConnected) {
           _sendType5Authorization(session!);
           _sendPingTo(session);
+          _sendHandshakeTo(session);
         }
       });
       Timer(const Duration(milliseconds: 2000), () {
         if (_sessions.containsKey(sessionIdKey) && !_sessions[sessionIdKey]!.isConnected) {
           _sendType5Authorization(session!);
           _sendPingTo(session);
-        }
-      });
-
-      // Modo optimista: si a los 3s no hay rechazo explícito, permitir transmisión directa mientras llega confirmación
-      Timer(const Duration(seconds: 3), () {
-        if (_sessions.containsKey(sessionIdKey) && !_sessions[sessionIdKey]!.isConnected) {
-          session!.isConnected = true;
-          session.lastPacketReceived = DateTime.now();
-          _updateOverallState();
-          _log(NativeLogLevel.info,
-              'Enlace UDP listo hacia ${session.displayName} (modo directo/optimista).');
+          _sendHandshakeTo(session);
         }
       });
 
@@ -639,7 +680,7 @@ class NativeUdpClient {
     while ((datagram = _socket?.receive()) != null) {
       _packetsReceived++;
       final data = datagram!.data;
-      if (data.length < _headerSize || !_validHeader(data)) {
+      if (!_validHeader(data)) {
         continue;
       }
 
@@ -661,25 +702,19 @@ class NativeUdpClient {
             (s) => s?.address.address == senderAddress.address,
             orElse: () => null,
           );
-      if (session != null) {
-        session.lastPacketReceived = DateTime.now();
-      }
-
       // Registro automático en la lista de equipos descubiertos en la LAN
       _registerDiscoveredFromPacket(data, senderAddress, senderPort, type);
 
       // 0. Tipo 26 (0x1a) y Tipo 28 (0x1c): Consulta de disponibilidad (Director -> Cliente)
       if (type == 26 || type == 28) {
         final cookie = bd.getUint32(0x1c, Endian.little);
-        final directorGuid = Uint8List.fromList(data.sublist(0x20, 0x30));
-        _adoptDirectorGuid(directorGuid);
         _sendAvailabilityResponse(senderAddress, senderPort, cookie);
         continue;
       }
 
       // 0b. Tipo 18 (0x12): Notificación de preparación de transición del Director
       if (type == 18) {
-        if (_receiverMode) {
+        if (_trustedControlSource(session, data)) {
           unawaited(_activateRemoteInput());
         }
         continue;
@@ -687,9 +722,10 @@ class NativeUdpClient {
 
       // 1. Tipo 3: Handshake Request del Director hacia el Cliente
       if (type == 3) {
+        if (!_allowedIncomingHosts.contains(senderAddress.address)) continue;
         final cookie = bd.getUint32(0x1c, Endian.little);
         final directorGuid = Uint8List.fromList(data.sublist(0x20, 0x30));
-        _adoptDirectorGuid(directorGuid);
+        if (directorGuid.every((byte) => byte == 0)) continue;
 
         var s = session ?? _sessions[sessionKey];
         if (s == null) {
@@ -708,6 +744,7 @@ class NativeUdpClient {
           s.isConnected = true;
           s.lastPacketReceived = DateTime.now();
         }
+        s.peerGuid = directorGuid;
 
         _sendHandshakeResponse(senderAddress, senderPort, cookie);
         if (_receiverMode) {
@@ -735,22 +772,25 @@ class NativeUdpClient {
       // 2c. Tipo 42 (0x2a): Ping de disponibilidad (Director -> Cliente)
       if (type == 42) {
         final cookie = bd.getUint32(0x1c, Endian.little);
-        final directorGuid = Uint8List.fromList(data.sublist(0x20, 0x30));
-        _adoptDirectorGuid(directorGuid);
         _sendPingResponse(senderAddress, senderPort, cookie);
         continue;
       }
 
       // 2d. Tipo 43 (0x2b): Respuesta a Ping (Cliente -> Director OK)
       if (type == 43) {
-        if (session != null) {
-          final wasConnected = session.isConnected;
-          session.isConnected = true;
-          session.lastPacketReceived = DateTime.now();
+        final targetSession = session ??
+            _sessions.values.cast<DeviceSession?>().firstWhere(
+                  (s) => s?.address.address == senderAddress.address,
+                  orElse: () => null,
+                );
+        if (targetSession != null) {
+          final wasConnected = targetSession.isConnected;
+          targetSession.isConnected = true;
+          targetSession.lastPacketReceived = DateTime.now();
           _updateOverallState();
           if (!wasConnected) {
             _log(NativeLogLevel.success,
-                '¡Enlace confirmado con ${session.displayName} (${senderAddress.address}:$senderPort)! Equipo en línea y listo para recibir control.');
+                '¡Enlace confirmado con ${targetSession.displayName} (${senderAddress.address}:$senderPort)! Equipo en línea y listo para recibir control.');
           }
         }
         continue;
@@ -758,6 +798,7 @@ class NativeUdpClient {
 
       // 3. Tipo 5: Transición de foco (Director pasa el control a esta tablet)
       if (type == 5) {
+        if (!_trustedControlSource(session, data)) continue;
         if (_lastEdgeTransitionTime != null &&
             DateTime.now().difference(_lastEdgeTransitionTime!).inMilliseconds < 3000) {
           continue;
@@ -768,9 +809,7 @@ class NativeUdpClient {
           session.isConnected = true;
           session.lastPacketReceived = DateTime.now();
         }
-        _focusedSessionId = session?.id ?? sessionKey;
-        _log(NativeLogLevel.success,
-            '¡Foco recibido del Director ${senderAddress.address}! Sesión 0x${transitionSessionId.toRadixString(16)}.');
+        _focusedSessionId = session!.id;
         _log(NativeLogLevel.success,
             '¡Foco recibido del Director ${senderAddress.address}! Sesión 0x${transitionSessionId.toRadixString(16)}.');
         if (_receiverMode) {
@@ -782,7 +821,7 @@ class NativeUdpClient {
 
       // 4. Tipo 2 ó Tipo 11: Eventos de Entrada (Ratón / Teclado) del Director hacia la tablet
       if (type == 2 || type == 11) {
-        if (!_receiverMode) {
+        if (!_trustedControlSource(session, data)) {
           // Si el modo receptor no está habilitado, no inyectamos eventos locales
           continue;
         }
@@ -810,7 +849,6 @@ class NativeUdpClient {
             final flags = pbd.getUint32(16, Endian.little);
 
             if ((flags & 0x0001) != 0 && (dx != 0 || dy != 0)) {
-              _recordIncomingMouseMove(dx, dy);
               AndroidVirtualDisplayService()
                   .updateMousePosition(dx.toDouble(), dy.toDouble());
             }
@@ -862,13 +900,21 @@ class NativeUdpClient {
 
       // 6. Tipo 4: Saludo de respuesta del Director
       if (type == 4) {
-        if (session != null) {
-          session.isConnected = true;
-          session.lastPacketReceived = DateTime.now();
-          _sendSessionConfirmationTo(session);
+        final targetSession = session ??
+            _sessions.values.cast<DeviceSession?>().firstWhere(
+                  (s) => s?.address.address == senderAddress.address,
+                  orElse: () => null,
+                );
+        if (targetSession != null) {
+          final wasConnected = targetSession.isConnected;
+          targetSession.isConnected = true;
+          targetSession.lastPacketReceived = DateTime.now();
+          _sendSessionConfirmationTo(targetSession);
           _updateOverallState();
-          _log(NativeLogLevel.success,
-              'Saludo tipo 4 recibido de ${session.displayName}. Enlace establecido.');
+          if (!wasConnected) {
+            _log(NativeLogLevel.success,
+                'Saludo tipo 4 recibido de ${targetSession.displayName}. Enlace establecido.');
+          }
         }
         continue;
       }
@@ -934,12 +980,6 @@ class NativeUdpClient {
       buffer.writeCharCode(code);
     }
     return buffer.toString();
-  }
-
-  void _adoptDirectorGuid(Uint8List incomingGuid) {
-    if (_receiverMode && incomingGuid.any((byte) => byte != 0)) {
-      _guid.setRange(0, 16, incomingGuid);
-    }
   }
 
   void _sendScanResponse(InternetAddress remoteAddress, int remotePort) {
@@ -1079,11 +1119,31 @@ class NativeUdpClient {
   }
 
   bool _validHeader(Uint8List data) {
+    if (data.length < _inputHeaderSize) return false;
     final bd = ByteData.sublistView(data);
+    final type = bd.getUint32(0x14, Endian.little);
+    final expectedHeader = type == 11 ? _inputHeaderSize : _headerSize;
+    if (data.length < expectedHeader ||
+        bd.getUint32(0x0c, Endian.little) != expectedHeader ||
+        bd.getUint32(0x18, Endian.little) != data.length) {
+      return false;
+    }
     return bd.getUint32(0, Endian.little) == 0x12217 &&
         bd.getUint32(4, Endian.little) == 0xd43b8f03 &&
         bd.getUint32(8, Endian.little) == 0x12217 &&
-        bd.getUint32(0x10, Endian.little) >= 0x1b;
+        bd.getUint32(0x10, Endian.little) == 0x1b;
+  }
+
+  bool _trustedControlSource(DeviceSession? session, Uint8List data) {
+    if (!_receiverMode || session == null || !session.isConnected ||
+        !_allowedIncomingHosts.contains(session.address.address) ||
+        session.peerGuid == null) {
+      return false;
+    }
+    for (var i = 0; i < 16; i++) {
+      if (data[0x20 + i] != session.peerGuid![i]) return false;
+    }
+    return true;
   }
 
   /// Envía solicitud de autorización Tipo 5 (Director System Authorization).
@@ -1129,9 +1189,6 @@ class NativeUdpClient {
     bd.setUint16(_headerSize + (nameUnits.length * 2), 0, Endian.little);
 
     _sendTo(packet, session.address, session.port);
-    if (session.port != defaultPort) {
-      _sendTo(packet, session.address, defaultPort);
-    }
   }
 
   /// Envía un ping de disponibilidad Tipo 42 hacia el equipo remoto.
@@ -1139,40 +1196,29 @@ class NativeUdpClient {
   /// El equipo remoto responde con Tipo 43 (Pong / Disponibilidad OK), garantizando bidireccionalidad.
   void _sendPingTo(DeviceSession session) {
     if (_socket == null) return;
-    final nameUnits = session.clientName.codeUnits;
-    final payloadLength = (nameUnits.length + 1) * 2;
-    final totalLength = _headerSize + payloadLength;
-    final packet = Uint8List(totalLength);
-    final bd = ByteData.sublistView(packet);
+    final pingPacket = Uint8List(_headerSize);
+    final bd = ByteData.sublistView(pingPacket);
 
-    bd.setUint32(0x00, 0x12217, Endian.little);
-    bd.setUint32(0x04, 0xd43b8f03, Endian.little);
-    bd.setUint32(0x08, 0x12217, Endian.little);
-    bd.setUint32(0x0c, _headerSize, Endian.little);
-    bd.setUint32(0x10, 0x1b, Endian.little);
-    bd.setUint32(0x14, 42, Endian.little); // Tipo 42: Ping
-    bd.setUint32(0x18, totalLength, Endian.little);
-    bd.setUint32(0x1c, session.packetSequence++, Endian.little);
-    packet.setAll(0x20, _guid);
-    if (_local != null) {
-      packet.setAll(0x30, _local!.rawAddress);
-    }
-    bd.setUint32(0x34, _socket?.port ?? defaultPort, Endian.little);
-    bd.setUint32(0x38, _headerSize, Endian.little);
-    bd.setUint32(0x3c, 0, Endian.little);
-    bd.setUint32(0x40, 0, Endian.little); // 0 = Personal Non-Commercial
-    packet.setAll(0x58, session.address.rawAddress);
-    bd.setUint32(0x5c, session.port, Endian.little);
+      bd.setUint32(0x00, 0x12217, Endian.little);
+      bd.setUint32(0x04, 0xd43b8f03, Endian.little);
+      bd.setUint32(0x08, 0x12217, Endian.little);
+      bd.setUint32(0x0c, _headerSize, Endian.little);
+      bd.setUint32(0x10, 0x1b, Endian.little);
+      bd.setUint32(0x14, 42, Endian.little); // Tipo 42: Ping
+      bd.setUint32(0x18, _headerSize, Endian.little);
+      bd.setUint32(0x1c, session.packetSequence++, Endian.little);
+      pingPacket.setAll(0x20, _guid);
+      if (_local != null) {
+        pingPacket.setAll(0x30, _local!.rawAddress);
+      }
+      bd.setUint32(0x34, _socket?.port ?? defaultPort, Endian.little);
+      bd.setUint32(0x38, _headerSize, Endian.little);
+      bd.setUint32(0x3c, 0, Endian.little);
+      bd.setUint32(0x40, 0, Endian.little); // 0 = Personal Non-Commercial
+      pingPacket.setAll(0x58, session.address.rawAddress);
+      bd.setUint32(0x5c, session.port, Endian.little);
 
-    for (var i = 0; i < nameUnits.length; i++) {
-      bd.setUint16(_headerSize + (i * 2), nameUnits[i], Endian.little);
-    }
-    bd.setUint16(_headerSize + (nameUnits.length * 2), 0, Endian.little);
-
-    _sendTo(packet, session.address, session.port);
-    if (session.port != defaultPort) {
-      _sendTo(packet, session.address, defaultPort);
-    }
+    _sendTo(pingPacket, session.address, session.port);
   }
 
   void _sendHandshakeTo(DeviceSession session) {
@@ -1194,10 +1240,24 @@ class NativeUdpClient {
       // 2. Enviar anuncio/confirmación Tipo 20 estándar de Input Director
       _sendSessionConfirmationTo(session);
 
-      // 3. Si aún no está conectado (esperando permiso en el PC), reenviar Tipo 5
+      // 3. Si aún no está conectado (o se perdió la conexión), reenviar tanto Tipo 5 como Tipo 3 (Handshake Request)
       if (!session.isConnected) {
         _sendType5Authorization(session);
+        _sendHandshakeTo(session);
       }
+    }
+  }
+
+  /// Refresca de inmediato todas las sesiones activas (ej. tras desbloqueo o reactivación de pantalla)
+  void refreshSessions() {
+    if (_socket == null) {
+      unawaited(_ensureSocket());
+    }
+    for (final session in _sessions.values) {
+      _sendType5Authorization(session);
+      _sendHandshakeTo(session);
+      _sendPingTo(session);
+      _sendSessionConfirmationTo(session);
     }
   }
 
@@ -1281,7 +1341,10 @@ class NativeUdpClient {
   }
 
   bool _sendTo(Uint8List data, InternetAddress target, int port) {
-    if (_socket == null) return false;
+    if (_socket == null) {
+      unawaited(_ensureSocket());
+      return false;
+    }
     try {
       var sent = _socket!.send(data, target, port);
       if (sent == 0) {
@@ -1292,7 +1355,15 @@ class NativeUdpClient {
         _packetsSent++;
         return true;
       }
-    } catch (_) {}
+    } catch (e) {
+      final errStr = e.toString().toLowerCase();
+      if (errStr.contains('operation not permitted') ||
+          errStr.contains('bad file descriptor')) {
+        _log(NativeLogLevel.error,
+            'Socket UDP revocado por el SO ($e). Se renovará automáticamente.');
+        _closeSocket();
+      }
+    }
     return false;
   }
 
@@ -1540,10 +1611,6 @@ class NativeUdpClient {
     final focused = focusedSession;
     if (focused != null && focused.isConnected) {
       _sendInputPacket(event, focused);
-    } else if (_sessions.isNotEmpty) {
-      final fallback = _sessions.values.firstWhere((s) => s.isConnected,
-          orElse: () => _sessions.values.first);
-      _sendInputPacket(event, fallback);
     }
   }
 
@@ -1671,12 +1738,6 @@ class NativeUdpClient {
         message: message,
       ));
     }
-  }
-
-  void _recordIncomingMouseMove(int dx, int dy) {
-    _incomingMouseMoves++;
-    _incomingMouseDx += dx;
-    _incomingMouseDy += dy;
   }
 
   Future<void> _activateRemoteInput() async {

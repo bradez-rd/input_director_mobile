@@ -5,7 +5,8 @@ import 'package:input_director_mobile/services/native_udp_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('Local Handshake Test to Input Director on 10.0.0.9', () async {
+  test('Manual handshake with Input Director', () async {
+    const host = String.fromEnvironment('INPUT_DIRECTOR_TEST_HOST');
     final client = NativeUdpClient();
 
     client.logStream.listen((log) {
@@ -17,7 +18,7 @@ void main() {
     });
 
     await client.connect(
-      '10.0.0.9',
+      host,
       clientName: 'TABLET-ID',
     );
 
@@ -26,6 +27,11 @@ void main() {
     print('\nTotal paquetes enviados: ${client.packetsSent}');
     print('Total paquetes recibidos: ${client.packetsReceived}');
 
+    expect(client.packetsReceived, greaterThan(0));
+    expect(client.connected, isTrue);
+
     await client.disconnect();
-  }, timeout: const Timeout(Duration(seconds: 10)));
+  },
+      skip: const String.fromEnvironment('INPUT_DIRECTOR_TEST_HOST').isEmpty,
+      timeout: const Timeout(Duration(seconds: 10)));
 }

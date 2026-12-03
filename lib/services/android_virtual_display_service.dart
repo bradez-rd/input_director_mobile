@@ -42,7 +42,7 @@ class AndroidVirtualDisplayService {
   AndroidDisplayInfo? get cachedDisplayInfo => _cachedDisplayInfo;
 
   /// 1. Detección de Pantalla
-  Future<AndroidDisplayInfo> getDisplayInfo() async {
+  Future<AndroidDisplayInfo?> getDisplayInfo() async {
     try {
       final res = await _channel.invokeMethod<Map>('getDisplayInfo');
       final all = await getAllDisplays();
@@ -52,8 +52,8 @@ class AndroidVirtualDisplayService {
         return _cachedDisplayInfo!;
       }
     } catch (_) {}
-    _cachedDisplayInfo = AndroidDisplayInfo.fallback();
-    return _cachedDisplayInfo!;
+    _cachedDisplayInfo = null;
+    return null;
   }
 
   Future<List<Map<String, dynamic>>> getAllDisplays() async {

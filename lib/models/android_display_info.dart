@@ -32,34 +32,19 @@ class AndroidDisplayInfo {
     List<Map<String, dynamic>> all = const [],
   ]) {
     return AndroidDisplayInfo(
-      widthPixels: (map['widthPixels'] as num?)?.toInt() ?? 1080,
-      heightPixels: (map['heightPixels'] as num?)?.toInt() ?? 2400,
-      density: (map['density'] as num?)?.toDouble() ?? 2.6,
-      densityDpi: (map['densityDpi'] as num?)?.toInt() ?? 420,
-      refreshRate: (map['refreshRate'] as num?)?.toDouble() ?? 60.0,
-      rotation: (map['rotation'] as num?)?.toInt() ?? 0,
-      orientation: map['orientation'] as String? ?? 'portrait',
-      displayId: (map['displayId'] as num?)?.toInt() ?? 0,
-      name: map['name'] as String? ?? 'Pantalla Principal',
-      isHdr: map['isHdr'] as bool? ?? false,
-      totalDisplays: (map['totalDisplays'] as num?)?.toInt() ?? 1,
+      widthPixels: (map['widthPixels'] as num).toInt(),
+      heightPixels: (map['heightPixels'] as num).toInt(),
+      density: (map['density'] as num).toDouble(),
+      densityDpi: (map['densityDpi'] as num).toInt(),
+      refreshRate: (map['refreshRate'] as num).toDouble(),
+      rotation: (map['rotation'] as num).toInt(),
+      orientation: map['orientation'] as String,
+      displayId: (map['displayId'] as num).toInt(),
+      name: map['name'] as String,
+      isHdr: map['isHdr'] as bool,
+      totalDisplays: (map['totalDisplays'] as num).toInt(),
       allDisplays: all,
     );
   }
 
-  factory AndroidDisplayInfo.fallback() {
-    return const AndroidDisplayInfo(
-      widthPixels: 1080,
-      heightPixels: 2400,
-      density: 2.6,
-      densityDpi: 420,
-      refreshRate: 60.0,
-      rotation: 0,
-      orientation: 'portrait',
-      displayId: 0,
-      name: 'Pantalla Local',
-      isHdr: false,
-      totalDisplays: 1,
-    );
-  }
 }

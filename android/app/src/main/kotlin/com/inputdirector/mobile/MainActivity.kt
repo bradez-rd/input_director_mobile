@@ -117,7 +117,7 @@ class MainActivity : FlutterActivity(), VirtualOverlayService.EdgeTransitionList
                 "getReceiverMode" -> {
                     result.success(
                         getSharedPreferences("input_director_mobile", Context.MODE_PRIVATE)
-                            .getBoolean("receiver_mode", true)
+                            .getBoolean("receiver_mode", false)
                     )
                 }
                 "setReceiverMode" -> {

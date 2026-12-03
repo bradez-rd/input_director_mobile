@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -49,7 +50,7 @@ class InputDirectorService extends ChangeNotifier {
   bool _isDisposed = false;
 
   final List<NativeLogEntry> _logs = [];
-  final List<DirectorProfile> _profiles = [DirectorProfile.sample()];
+  final List<DirectorProfile> _profiles = [];
   final List<PairedDevice> _pairedDevices = [];
 
   StreamSubscription? _nativeStateSub;
@@ -175,7 +176,28 @@ class InputDirectorService extends ChangeNotifier {
     final savedDevices = await _storage.loadPairedDevices();
     _pairedDevices.clear();
     _pairedDevices.addAll(savedDevices);
+    await _refreshIncomingHosts();
     notifyListeners();
+  }
+
+  Future<void> _refreshIncomingHosts() async {
+    final addresses = <String>{};
+    for (final device in _pairedDevices) {
+      final parsed = InternetAddress.tryParse(device.host);
+      if (parsed != null) {
+        if (parsed.type == InternetAddressType.IPv4) addresses.add(parsed.address);
+        continue;
+      }
+      try {
+        final resolved = await InternetAddress.lookup(
+          device.host, type: InternetAddressType.IPv4);
+        addresses.addAll(resolved.map((address) => address.address));
+      } on SocketException {
+        addLog(NativeLogLevel.warning,
+            'No se pudo resolver el equipo vinculado ${device.name}.');
+      }
+    }
+    _native.setAllowedIncomingHosts(addresses);
   }
 
   Future<void> _autoConnectSavedDevices() async {
@@ -183,6 +205,12 @@ class InputDirectorService extends ChangeNotifier {
         'Recuperando conexiones previamente configuradas...');
     for (final device in _pairedDevices) {
       if (device.autoConnect) {
+        if (device.host == '127.0.0.1' ||
+            device.host == '0.0.0.0' ||
+            device.name == 'TABLET-ID' ||
+            device.name == _clientName) {
+          continue;
+        }
         unawaited(connectNative(
           device.host,
           port: device.port,
@@ -205,6 +233,71 @@ class InputDirectorService extends ChangeNotifier {
         isOnline: isOnline,
       );
     }
+  }
+
+  /// Maneja la vuelta a primer plano de la app Android (AppLifecycleState.resumed)
+  Future<void> handleAppResumed() async {
+    addLog(NativeLogLevel.info,
+        'Aplicación en primer plano. Verificando estado de red y sesiones...');
+    await _native.reopenSocketIfNeeded();
+    for (final device in _pairedDevices) {
+      if (device.autoConnect) {
+        if (device.host == '127.0.0.1' ||
+            device.host == '0.0.0.0' ||
+            device.name == 'TABLET-ID' ||
+            device.name == _clientName) {
+          continue;
+        }
+        final key = '${device.host}:${device.port}';
+        final isConnected =
+            _native.activeSessions.any((s) => s.id == key && s.isConnected);
+        if (!isConnected) {
+          unawaited(connectNative(
+            device.host,
+            port: device.port,
+            clientName: device.clientName,
+            targetHostName: device.name,
+          ));
+        }
+      }
+    }
+    _native.refreshSessions();
+  }
+
+  /// Reintenta activamente la conexión con los dispositivos vinculados o el host configurado
+  Future<void> retryConnection() async {
+    addLog(NativeLogLevel.info,
+        'Reintentando conexión con dispositivos vinculados...');
+    await _native.reopenSocketIfNeeded();
+
+    bool attempted = false;
+    for (final device in _pairedDevices) {
+      if (device.host == '127.0.0.1' ||
+          device.host == '0.0.0.0' ||
+          device.name == 'TABLET-ID' ||
+          device.name == _clientName) {
+        continue;
+      }
+      attempted = true;
+      unawaited(connectNative(
+        device.host,
+        port: device.port,
+        clientName: device.clientName,
+        targetHostName: device.name,
+      ));
+    }
+
+    if (!attempted && _host.isNotEmpty && _host != '0.0.0.0' && _host != '127.0.0.1') {
+      unawaited(connectNative(
+        _host,
+        port: _port,
+        clientName: _clientName,
+        targetHostName: _targetHostName,
+      ));
+    }
+
+    _native.refreshSessions();
+    notifyListeners();
   }
 
   void _writeDiagnosticLog(NativeLogEntry entry) {
@@ -233,15 +326,33 @@ class InputDirectorService extends ChangeNotifier {
   // =========================================================================
 
   Future<void> addPairedDevice(PairedDevice device) async {
-    final existingIndex = _pairedDevices.indexWhere((d) => d.id == device.id || (d.host == device.host && d.port == device.port));
+    // Evitar registrar la propia tablet o direcciones inválidas
+    if (device.host == '0.0.0.0' ||
+        device.name == 'TABLET-ID' ||
+        (device.name.isNotEmpty && device.name == _clientName)) {
+      return;
+    }
+
+    final isEphemeral =
+        device.port >= 49152 && device.port <= 65535;
+    final cleanPort =
+        isEphemeral ? NativeUdpClient.defaultPort : device.port;
+    final preservedId = (device.id.isNotEmpty && !device.id.contains('_'))
+        ? device.id
+        : device.host;
+    final normalized = device.copyWith(id: preservedId, port: cleanPort);
+
+    final existingIndex = _pairedDevices
+        .indexWhere((d) => d.host == normalized.host || d.id == normalized.id);
     if (existingIndex >= 0) {
-      _pairedDevices[existingIndex] = device;
+      _pairedDevices[existingIndex] = normalized;
     } else {
-      _pairedDevices.add(device);
+      _pairedDevices.add(normalized);
     }
     await _storage.savePairedDevices(_pairedDevices);
+    await _refreshIncomingHosts();
     addLog(NativeLogLevel.success,
-        'Dispositivo "${device.name}" (${device.host}:${device.port}) guardado en almacenamiento persistente.');
+        'Dispositivo "${normalized.name}" (${normalized.host}:${normalized.port}) guardado en almacenamiento persistente.');
     notifyListeners();
   }
 
@@ -250,12 +361,14 @@ class InputDirectorService extends ChangeNotifier {
   }
 
   Future<void> deletePairedDevice(String id) async {
-    final dev = _pairedDevices.firstWhere((d) => d.id == id, orElse: () => const PairedDevice(id: '', name: '', host: ''));
+    final dev = _pairedDevices.firstWhere((d) => d.id == id,
+        orElse: () => const PairedDevice(id: '', name: '', host: ''));
     if (dev.host.isNotEmpty) {
       await disconnectFromDevice(dev.host, port: dev.port);
     }
     _pairedDevices.removeWhere((d) => d.id == id);
     await _storage.savePairedDevices(_pairedDevices);
+    await _refreshIncomingHosts();
     addLog(NativeLogLevel.info, 'Dispositivo eliminado de la lista de guardados.');
     notifyListeners();
   }
@@ -281,43 +394,62 @@ class InputDirectorService extends ChangeNotifier {
       return;
     }
 
+    // Normalizar puerto si es un puerto dinámico efímero del SO (49152-65535)
+    final isEphemeral = port >= 49152 && port <= 65535;
+    final cleanPort =
+        isEphemeral ? NativeUdpClient.defaultPort : port;
+
+    // Evitar auto-conexión a la propia tablet
+    if (host == '0.0.0.0' ||
+        targetHostName == 'TABLET-ID' ||
+        (targetHostName.isNotEmpty && targetHostName == clientName)) {
+      return;
+    }
+
     _host = host;
-    _port = port;
+    _port = cleanPort;
     _clientName = clientName;
     _targetHostName = targetHostName;
 
     // Guardar último host y puerto para persistencia
-    unawaited(_storage.saveAppSettings(lastHost: host, lastPort: port, clientName: clientName));
+    unawaited(_storage.saveAppSettings(
+        lastHost: host, lastPort: cleanPort, clientName: clientName));
 
-    // Agregar o actualizar automáticamente a dispositivos guardados
-    final existing = _pairedDevices.where((d) => d.host == host && d.port == port).firstOrNull;
+    // Agregar o actualizar automáticamente a dispositivos guardados (clave única = host)
+    final existing =
+        _pairedDevices.where((d) => d.host == host).firstOrNull;
     final deviceName = targetHostName.isNotEmpty
         ? targetHostName
         : (existing?.name ?? 'PC $host');
 
     final pairedDev = PairedDevice(
-      id: existing?.id ?? '${host}_$port',
+      id: existing?.id ?? host,
       name: deviceName,
       host: host,
-      port: port,
+      port: cleanPort,
       clientName: clientName,
       lastConnected: DateTime.now(),
       autoConnect: existing?.autoConnect ?? true,
-      isConnected: true,
-      isOnline: true,
+      isConnected: false,
+      isOnline: false,
     );
     await addPairedDevice(pairedDev);
 
-    await _native.connectDevice(
+    final requestSent = await _native.connectDevice(
       host,
-      port: port,
+      port: cleanPort,
       clientName: clientName,
       targetHostName: targetHostName,
       setFocus: true,
     );
+    if (!requestSent) {
+      addLog(NativeLogLevel.error,
+          'No se pudo iniciar la conexión con $host:$cleanPort.');
+    }
 
     // Actualizar endpoint en el inyector rápido nativo de Android
-    unawaited(AndroidVirtualDisplayService().setDirectorEndpoint(host, port));
+    unawaited(AndroidVirtualDisplayService()
+        .setDirectorEndpoint(host, cleanPort));
     notifyListeners();
   }
 

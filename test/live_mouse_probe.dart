@@ -5,9 +5,12 @@ import 'package:input_director_mobile/services/native_udp_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('Prueba de movimiento absoluto normalizado en 10.0.0.171', () async {
+  test('Prueba manual de movimiento del ratón', () async {
+    const host = String.fromEnvironment('INPUT_DIRECTOR_TEST_HOST');
+    const clientName = String.fromEnvironment('INPUT_DIRECTOR_TEST_CLIENT_NAME',
+        defaultValue: 'TABLET-ID');
     print('====================================================');
-    print('PRUEBA DE MOVIMIENTO NORMALIZADO (0x8001) EN 10.0.0.171');
+    print('PRUEBA DE MOVIMIENTO NORMALIZADO (0x8001)');
     print('====================================================');
 
     final client = NativeUdpClient();
@@ -21,9 +24,8 @@ void main() {
     });
 
     await client.connect(
-      '10.0.0.171',
-      clientName: 'WIN-RGQR783H31S',
-      targetHostName: 'win-4ns65gb0t6h',
+      host,
+      clientName: clientName,
     );
 
     await Future<void>.delayed(const Duration(milliseconds: 600));
@@ -72,5 +74,7 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 1));
     await client.disconnect();
     print('Prueba finalizada exitosamente.');
-  }, timeout: const Timeout(Duration(seconds: 25)));
+  },
+      skip: const String.fromEnvironment('INPUT_DIRECTOR_TEST_HOST').isEmpty,
+      timeout: const Timeout(Duration(seconds: 25)));
 }

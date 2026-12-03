@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
 object DirectUdpTransitionSender {
     private const val TAG = "DirectUdpSender"
 
-    var directorIp: String = "10.0.0.9"
+    var directorIp: String = ""
     var directorPort: Int = 31234
     var clientSystemIndex: Int = 0
 
@@ -32,6 +32,7 @@ object DirectUdpTransitionSender {
 
     fun sendEdgeTransition(edge: Int, positionFraction: Float) {
         val targetIp = directorIp
+        if (targetIp.isBlank()) return
         val targetPort = directorPort
         val sysIndex = clientSystemIndex
 
@@ -50,8 +51,8 @@ object DirectUdpTransitionSender {
                 // 0x20..0x30: GUID del cliente registrado
                 buffer.put(clientGuid)
 
-                // 0x30..0x34: IP local (10.0.0.16)
-                buffer.put(byteArrayOf(10, 0, 0, 16))
+                // Se completa con la dirección real de la interfaz utilizada.
+                buffer.put(byteArrayOf(0, 0, 0, 0))
 
                 buffer.putInt(31234) // 0x34: Puerto local
                 buffer.putInt(140)   // 0x38: Tamaño de cabecera
@@ -70,6 +71,12 @@ object DirectUdpTransitionSender {
                 val targetAddr = InetAddress.getByName(targetIp)
 
                 DatagramSocket().use { socket ->
+                    socket.connect(targetAddr, targetPort)
+                    val localAddress = socket.localAddress.address
+                    if (localAddress.size == 4) {
+                        System.arraycopy(localAddress, 0, bytes, 0x30, 4)
+                    }
+                    socket.disconnect()
                     val packet = DatagramPacket(bytes, bytes.size, targetAddr, targetPort)
                     socket.send(packet)
                     if (targetPort != 31234) {

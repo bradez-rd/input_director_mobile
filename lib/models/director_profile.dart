@@ -15,8 +15,8 @@ class DirectorProfile {
   });
 
   /// Parses the first (or active) profile from an Input Director XML config.
-  factory DirectorProfile.fromXml(String xmlContent) {
-    final profiles = parseAllFromXml(xmlContent);
+  factory DirectorProfile.fromXml(String xmlContent, {String? selfHost}) {
+    final profiles = parseAllFromXml(xmlContent, selfHost: selfHost);
     if (profiles.isEmpty) {
       throw FormatException('No profiles found in XML config');
     }
@@ -37,7 +37,8 @@ class DirectorProfile {
   }
 
   /// Parses all profiles from an Input Director XML config string.
-  static List<DirectorProfile> parseAllFromXml(String xmlContent) {
+  static List<DirectorProfile> parseAllFromXml(String xmlContent,
+      {String? selfHost}) {
     final document = XmlDocument.parse(xmlContent);
     final profileElements = document.findAllElements('Profile');
 
@@ -88,8 +89,7 @@ class DirectorProfile {
         final right = int.tryParse(monitorEl?.getAttribute('right') ?? '18') ?? 18;
         final bottom = int.tryParse(monitorEl?.getAttribute('bottom') ?? '11') ?? 11;
 
-        // Mark the self monitor index for the Android tablet (10.0.0.16)
-        final selfIndex = (host == '10.0.0.16') ? clientIndex : -1;
+        final selfIndex = selfHost != null && host == selfHost ? clientIndex : -1;
 
         clients.add(ClientSystem(
           host: host,
@@ -115,37 +115,4 @@ class DirectorProfile {
     return results;
   }
 
-  factory DirectorProfile.sample() {
-    return const DirectorProfile(
-      name: 'Profile #1',
-      cursorWrapAround: true,
-      directorMonitor: ClientSystem(
-        host: 'DIRECTOR (Local)',
-        isDirector: true,
-        left: 0,
-        top: 0,
-        right: 18,
-        bottom: 11,
-      ),
-      clients: [
-        ClientSystem(
-          host: 'PC-1',
-          port: 31234,
-          left: 18,
-          top: 0,
-          right: 36,
-          bottom: 11,
-        ),
-        ClientSystem(
-          host: '10.0.0.16',
-          port: 31234,
-          left: 36,
-          top: 0,
-          right: 54,
-          bottom: 11,
-          selfMonitorIndex: 1,
-        ),
-      ],
-    );
-  }
 }

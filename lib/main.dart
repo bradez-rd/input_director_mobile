@@ -2,12 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'services/input_director_service.dart';
 import 'theme/app_theme.dart';
-import 'ui/tabs/config_tab.dart';
 import 'ui/tabs/control_tab.dart';
 import 'ui/tabs/logs_tab.dart';
 import 'ui/tabs/macros_tab.dart';
 import 'ui/tabs/systems_tab.dart';
-import 'ui/tabs/virtual_screen_tab.dart';
 import 'ui/widgets/app_header.dart';
 
 void main() {
@@ -36,7 +34,8 @@ class MainNavigationScreen extends StatefulWidget {
   State<MainNavigationScreen> createState() => _MainNavigationScreenState();
 }
 
-class _MainNavigationScreenState extends State<MainNavigationScreen> {
+class _MainNavigationScreenState extends State<MainNavigationScreen>
+    with WidgetsBindingObserver {
   final InputDirectorService _service = InputDirectorService();
   final GlobalKey<SystemsTabState> _systemsTabKey = GlobalKey<SystemsTabState>();
   int _currentIndex = 0;
@@ -45,14 +44,21 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _service.addListener(_onServiceUpdate);
     _tabs = [
       ControlTab(service: _service),
       SystemsTab(key: _systemsTabKey, service: _service),
-      const VirtualScreenTab(),
       MacrosTab(service: _service),
       LogsTab(service: _service),
     ];
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _service.handleAppResumed();
+    }
   }
 
   void _onServiceUpdate() {
@@ -61,6 +67,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _service
       ..removeListener(_onServiceUpdate)
       ..dispose();
@@ -76,7 +83,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           setState(() => _currentIndex = 1);
           _systemsTabKey.currentState?.switchToSettings();
         },
-        onOpenLogs: () => setState(() => _currentIndex = 4),
+        onOpenLogs: () => setState(() => _currentIndex = 3),
       ),
       body: IndexedStack(
         index: _currentIndex,
@@ -96,11 +103,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             icon: Icon(Icons.devices_outlined),
             selectedIcon: Icon(Icons.devices_rounded),
             label: 'Sistemas',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.screenshot_monitor_outlined),
-            selectedIcon: Icon(Icons.screenshot_monitor_rounded),
-            label: 'Pantalla',
           ),
           NavigationDestination(
             icon: Icon(Icons.code_outlined),

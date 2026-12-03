@@ -50,6 +50,24 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
         ),
       ]),
       actions: [
+        if (!connected)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.primary.withValues(alpha: 0.18),
+                foregroundColor: AppTheme.primary,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text(
+                'Reintentar',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+              onPressed: () => service.retryConnection(),
+            ),
+          ),
         if (onOpenLogs != null)
           IconButton(
             tooltip: 'Ver Logs',
